@@ -342,54 +342,54 @@ describe('provider outbound privacy', () => {
           },
         },
       });
-
-      it('preserves guidance, recent results, and provider injection in the undefined legacy call shape', async () => {
-        const previousKey = process.env.OPENAI_API_KEY;
-        const previousGithub = process.env.GITHUB_TOKEN;
-        process.env.OPENAI_API_KEY = 'test-key';
-        process.env.GITHUB_TOKEN = 'test-token';
-        try {
-          const { createTasks } = await import('../openai.js');
-          const guidance: CopilotGuidance = {
-            planSteps: ['legacy guidance marker'],
-            recommendedNextPR: null,
-            notes: [],
-            validation: [],
-            blockers: [],
-            errors: [],
-            hasCopilotQuestion: false,
-            rawText: 'legacy raw guidance',
-            extractedAt: '2026-11-28T00:00:00.000Z',
-          };
-          const recentResult: CopilotResult = {
-            issueNumber: 296,
-            title: 'legacy recent-result title',
-            outcome: 'merged',
-            summary: 'legacy recent-result summary',
-            recordedAt: '2026-11-28T00:00:00.000Z',
-          };
-          let capturedInput: unknown;
-          let providerCalls = 0;
-          await createTasks(snapshot(), undefined, guidance, [recentResult], {
-            responses: {
-              create: async input => {
-                capturedInput = input;
-                providerCalls += 1;
-                return { output_text: '{"tasks":[]}' };
-              },
-            },
-          });
-          assert.equal(providerCalls, 1);
-          assert.match(JSON.stringify(capturedInput), /legacy guidance marker/);
-          assert.match(JSON.stringify(capturedInput), /legacy recent-result summary/);
-        } finally {
-          if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
-          else process.env.OPENAI_API_KEY = previousKey;
-          if (previousGithub === undefined) delete process.env.GITHUB_TOKEN;
-          else process.env.GITHUB_TOKEN = previousGithub;
-        }
-      });
       assert.doesNotMatch(JSON.stringify(capturedInput), /input_file|legacy-archive\.zip/);
+    } finally {
+      if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = previousKey;
+      if (previousGithub === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = previousGithub;
+    }
+  });
+
+  it('preserves guidance, recent results, and provider injection in the undefined legacy call shape', async () => {
+    const previousKey = process.env.OPENAI_API_KEY;
+    const previousGithub = process.env.GITHUB_TOKEN;
+    process.env.OPENAI_API_KEY = 'test-key';
+    process.env.GITHUB_TOKEN = 'test-token';
+    try {
+      const { createTasks } = await import('../openai.js');
+      const guidance: CopilotGuidance = {
+        planSteps: ['legacy guidance marker'],
+        recommendedNextPR: null,
+        notes: [],
+        validation: [],
+        blockers: [],
+        errors: [],
+        hasCopilotQuestion: false,
+        rawText: 'legacy raw guidance',
+        extractedAt: '2026-11-28T00:00:00.000Z',
+      };
+      const recentResult: CopilotResult = {
+        issueNumber: 296,
+        title: 'legacy recent-result title',
+        outcome: 'merged',
+        summary: 'legacy recent-result summary',
+        recordedAt: '2026-11-28T00:00:00.000Z',
+      };
+      let capturedInput: unknown;
+      let providerCalls = 0;
+      await createTasks(snapshot(), undefined, guidance, [recentResult], {
+        responses: {
+          create: async input => {
+            capturedInput = input;
+            providerCalls += 1;
+            return { output_text: '{"tasks":[]}' };
+          },
+        },
+      });
+      assert.equal(providerCalls, 1);
+      assert.match(JSON.stringify(capturedInput), /legacy guidance marker/);
+      assert.match(JSON.stringify(capturedInput), /legacy recent-result summary/);
     } finally {
       if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
       else process.env.OPENAI_API_KEY = previousKey;
