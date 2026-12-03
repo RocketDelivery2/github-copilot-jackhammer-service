@@ -142,7 +142,9 @@ export async function createTasks(
   fourth?: CopilotResult[] | ResponsesClient,
   fifth?: ResponsesClient,
 ): Promise<AiTask[]> {
-  const archiveStyle = typeof second === 'string' || (Array.isArray(fourth) && !Array.isArray(third));
+  const archiveStyle = typeof second === 'string'
+    || (second === undefined && isCopilotGuidance(third))
+    || (Array.isArray(fourth) && !Array.isArray(third));
   const guidance = archiveStyle
     ? isCopilotGuidance(third) ? third : null
     : isCopilotGuidance(second) ? second : null;

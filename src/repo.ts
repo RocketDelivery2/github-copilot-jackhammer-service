@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
 import type { Ignore } from 'ignore';
 import { simpleGit, type SimpleGit } from 'simple-git';
@@ -20,11 +23,11 @@ import {
   MAX_REPOSITORY_CONTEXT_BYTES,
   MAX_RECENT_CHANGES_BYTES,
   OutboundContentError,
-  readBoundedRepositoryFile,
 } from './outbound-content.js';
 
 const require = createRequire(import.meta.url);
 const ignoreFactory = require('ignore') as () => Ignore;
+const execFileAsync = promisify(execFile);
 let configPromise: Promise<AppConfig> | undefined;
 
 async function getConfig(): Promise<AppConfig> {
@@ -43,8 +46,26 @@ const TEXT_EXTENSIONS = /\.(ts|tsx|js|jsx|json|md|yml|yaml|css|scss|html|txt|sql
 const SPECIAL_TEXT_NAMES = new Set(['Dockerfile', 'Procfile', 'Makefile']);
 
 type IgnoreRule = { base: string; matcher: Ignore };
-type IgnoreReadBudget = { bytesRead: number };
-type RepositoryEntry = { path: string; bytes: number };
+type GitTreeEntry = {
+  path: string;
+  mode: string;
+  type: string;
+  objectId: string;
+  bytes: number | undefined;
+};
+type CommitTreeDirectory = {
+  directories: Map<string, CommitTreeDirectory>;
+  files: Map<string, GitTreeEntry>;
+};
+type CommitTreeTraversalItem = {
+  directory: CommitTreeDirectory;
+  relativeDirectory: string;
+  inheritedRules: readonly IgnoreRule[];
+};
+
+const MAX_REPOSITORY_TREE_MANIFEST_BYTES =
+  MAX_REPOSITORY_ENTRIES * (MAX_REPOSITORY_PATH_BYTES + 96);
+const GIT_OBJECT_READ_TIMEOUT_MS = 30_000;
 
 function isHardExcludedPath(relativePath: string): boolean {
   return isExcludedOutboundPath(relativePath);
@@ -90,103 +111,348 @@ function isIgnored(relativePath: string, rules: readonly IgnoreRule[]): boolean 
   });
 }
 
-function isMissingFile(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
-}
-
-async function loadIgnoreRules(
-  root: string,
-  directory: string,
-  relativeDirectory: string,
-  inherited: readonly IgnoreRule[],
-  ignoreReadBudget: IgnoreReadBudget,
-): Promise<IgnoreRule[]> {
-  const rules = [...inherited];
-  try {
-    const remainingBytes = MAX_GITIGNORE_TOTAL_BYTES - ignoreReadBudget.bytesRead;
-    if (remainingBytes < 0) {
-      throw new OutboundContentError('repository .gitignore files exceed their aggregate byte limit');
-    }
-    let buffer: Buffer;
-    try {
-      buffer = await readBoundedRepositoryFile(
-        root,
-        path.join(directory, '.gitignore'),
-        Math.min(MAX_GITIGNORE_BYTES, remainingBytes),
-      );
-    } catch (error) {
-      if (remainingBytes < MAX_GITIGNORE_BYTES
-        && error instanceof OutboundContentError
-        && error.message.endsWith('repository input exceeds its byte limit')) {
-        throw new OutboundContentError('repository .gitignore files exceed their aggregate byte limit');
-      }
-      throw error;
-    }
-    if (buffer.length > remainingBytes) {
-      throw new OutboundContentError('repository .gitignore files exceed their aggregate byte limit');
-    }
-    ignoreReadBudget.bytesRead += buffer.length;
-    const content = decodeRepositoryText(buffer);
-    rules.push({ base: relativeDirectory, matcher: ignoreFactory().add(content) });
-  } catch (error) {
-    if (!isMissingFile(error)) throw error;
-  }
-  return rules;
-}
-
 function isTextPath(file: string): boolean {
   return TEXT_EXTENSIONS.test(file) || SPECIAL_TEXT_NAMES.has(path.posix.basename(file));
 }
 
-async function walk(
-  root: string,
-  directory: string,
-  relativeDirectory: string,
-  inheritedRules: readonly IgnoreRule[],
-  entriesSeen: { count: number },
-  ignoreReadBudget: IgnoreReadBudget,
-): Promise<RepositoryEntry[]> {
-  const rules = await loadIgnoreRules(root, directory, relativeDirectory, inheritedRules, ignoreReadBudget);
-  const canonicalRoot = await fs.realpath(root);
-  const canonicalDirectory = await fs.realpath(directory);
-  const directoryRelative = path.relative(canonicalRoot, canonicalDirectory);
-  if (directoryRelative === '..' || directoryRelative.startsWith(`..${path.sep}`)
-    || path.isAbsolute(directoryRelative)) {
-    throw new OutboundContentError('repository path escapes the containment root');
-  }
+function parseCommitTreeManifest(manifest: Buffer): CommitTreeDirectory {
+  const root: CommitTreeDirectory = { directories: new Map(), files: new Map() };
+  const entryPaths = new Set<string>();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let cursor = 0;
 
-  const dir = await fs.opendir(directory);
-  const files: RepositoryEntry[] = [];
-  for await (const entry of dir) {
-    entriesSeen.count += 1;
-    if (entriesSeen.count > MAX_REPOSITORY_ENTRIES) {
+  while (cursor < manifest.length) {
+    const terminator = manifest.indexOf(0, cursor);
+    if (terminator < 0) {
+      throw new OutboundContentError('selected commit tree manifest is malformed');
+    }
+    const record = manifest.subarray(cursor, terminator);
+    cursor = terminator + 1;
+    const tab = record.indexOf(9);
+    if (tab <= 0) {
+      throw new OutboundContentError('selected commit tree manifest is malformed');
+    }
+    const header = record.subarray(0, tab).toString('ascii');
+    const match = /^([0-7]{6}) (blob|commit) ([0-9a-f]{40}) +(\d+|BAD|-)$/.exec(header);
+    if (!match) {
+      throw new OutboundContentError('selected commit tree manifest is malformed');
+    }
+
+    let relativePath: string;
+    try {
+      relativePath = decoder.decode(record.subarray(tab + 1));
+    } catch {
+      throw new OutboundContentError('ambiguous repository path identity');
+    }
+    validatePath(relativePath);
+    const size = /^\d+$/.test(match[4]) ? Number(match[4]) : undefined;
+    if (size !== undefined && (!Number.isSafeInteger(size) || size < 0)) {
+      throw new OutboundContentError('repository file size identity is ambiguous');
+    }
+
+    const components = relativePath.split('/');
+    let directory = root;
+    for (let index = 0; index < components.length - 1; index += 1) {
+      const component = components[index];
+      const parentPath = components.slice(0, index + 1).join('/');
+      entryPaths.add(parentPath);
+      if (entryPaths.size > MAX_REPOSITORY_ENTRIES) {
+        throw new OutboundContentError('repository entry count exceeds its limit');
+      }
+      if (directory.files.has(component)) {
+        throw new OutboundContentError('ambiguous repository tree identity');
+      }
+      let child = directory.directories.get(component);
+      if (!child) {
+        child = { directories: new Map(), files: new Map() };
+        directory.directories.set(component, child);
+      }
+      directory = child;
+    }
+
+    const fileName = components[components.length - 1];
+    if (directory.files.has(fileName) || directory.directories.has(fileName)) {
+      throw new OutboundContentError('ambiguous repository tree identity');
+    }
+    entryPaths.add(relativePath);
+    if (entryPaths.size > MAX_REPOSITORY_ENTRIES) {
       throw new OutboundContentError('repository entry count exceeds its limit');
     }
+    directory.files.set(fileName, {
+      path: relativePath,
+      mode: match[1],
+      type: match[2],
+      objectId: match[3],
+      bytes: size,
+    });
+  }
+  return root;
+}
 
-    const relativePath = relativeDirectory
-      ? `${relativeDirectory}/${entry.name}`
-      : entry.name;
-    validatePath(relativePath);
-    if (isHardExcludedPath(relativePath) || entry.name === '.gitignore') continue;
-    if (isIgnored(relativePath, rules)) continue;
+async function readCommitTreeManifest(workDir: string, commitSha: string): Promise<Buffer> {
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['ls-tree', '-r', '-l', '-z', '--full-tree', commitSha],
+      {
+        cwd: workDir,
+        encoding: 'buffer',
+        maxBuffer: MAX_REPOSITORY_TREE_MANIFEST_BYTES,
+        timeout: GIT_OBJECT_READ_TIMEOUT_MS,
+        windowsHide: true,
+      },
+    );
+    if (!Buffer.isBuffer(stdout)) {
+      throw new OutboundContentError('selected commit tree manifest is unreadable');
+    }
+    return stdout;
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error
+      && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+      throw new OutboundContentError('selected commit tree manifest exceeds its byte limit');
+    }
+    throw error;
+  }
+}
 
-    const absolutePath = path.join(directory, entry.name);
-    const stat = await fs.lstat(absolutePath, { bigint: true });
-    if (stat.isSymbolicLink()) {
-      throw new OutboundContentError('symbolic links and reparse points are not allowed');
+export function verifyCommitBlobContent(
+  objectId: string,
+  expectedBytes: number | undefined,
+  content: Buffer,
+): Buffer {
+  if (expectedBytes === undefined || content.length !== expectedBytes) {
+    throw new OutboundContentError('selected commit blob content length is invalid');
+  }
+  const actualObjectId = createHash('sha1')
+    .update(`blob ${content.length}\0`, 'ascii')
+    .update(content)
+    .digest('hex');
+  if (actualObjectId !== objectId) {
+    throw new OutboundContentError('selected commit blob identity is invalid');
+  }
+  return content;
+}
+
+async function readCommitBlob(
+  workDir: string,
+  entry: GitTreeEntry,
+  maximumBytes: number,
+): Promise<Buffer> {
+  if (entry.type !== 'blob' || (entry.mode !== '100644' && entry.mode !== '100755')
+    || entry.bytes === undefined) {
+    throw new OutboundContentError('selected commit file is not a regular blob');
+  }
+  if (entry.bytes > maximumBytes) {
+    throw new OutboundContentError('repository input exceeds its byte limit');
+  }
+
+  let stdout: Buffer | string;
+  try {
+    ({ stdout } = await execFileAsync(
+      'git',
+      ['cat-file', 'blob', entry.objectId],
+      {
+        cwd: workDir,
+        encoding: 'buffer',
+        maxBuffer: maximumBytes + 1,
+        timeout: GIT_OBJECT_READ_TIMEOUT_MS,
+        windowsHide: true,
+      },
+    ));
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error
+      && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+      throw new OutboundContentError('selected commit blob exceeds its declared byte limit');
     }
-    if (stat.isDirectory()) {
-      files.push(...await walk(root, absolutePath, relativePath, rules, entriesSeen, ignoreReadBudget));
-      continue;
+    throw error;
+  }
+  if (!Buffer.isBuffer(stdout)) {
+    throw new OutboundContentError('selected commit blob is unreadable');
+  }
+  return verifyCommitBlobContent(entry.objectId, entry.bytes, stdout);
+}
+
+async function readCommitBlobsBatch(
+  workDir: string,
+  entries: readonly GitTreeEntry[],
+): Promise<Map<string, Buffer>> {
+  if (entries.length === 0) return new Map();
+  const expectedContentBytes = entries.reduce((total, entry) => total + (entry.bytes ?? 0), 0);
+  const maximumOutputBytes = expectedContentBytes + entries.length * 96;
+  const child = spawn('git', ['cat-file', '--batch'], {
+    cwd: workDir,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  const chunks: Buffer[] = [];
+  let outputBytes = 0;
+  let outputExceeded = false;
+  let timedOut = false;
+  let inputError: Error | undefined;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    child.kill();
+  }, GIT_OBJECT_READ_TIMEOUT_MS);
+
+  child.stdout.on('data', (chunk: Buffer | string) => {
+    const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    if (outputBytes + data.length > maximumOutputBytes) {
+      outputExceeded = true;
+      child.kill();
+      return;
     }
-    if (!stat.isFile()) {
-      throw new OutboundContentError('unknown repository path type');
+    outputBytes += data.length;
+    chunks.push(data);
+  });
+  child.stderr.on('data', () => {});
+  child.stdin.on('error', error => {
+    inputError = error;
+  });
+
+  const processResult = new Promise<void>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', code => {
+      if (outputExceeded) {
+        reject(new OutboundContentError('selected commit ignore objects exceed their byte limit'));
+      } else if (timedOut) {
+        reject(new OutboundContentError('selected commit ignore object read timed out'));
+      } else if (inputError && !('code' in inputError && inputError.code === 'EPIPE')) {
+        reject(inputError);
+      } else if (code !== 0) {
+        reject(new OutboundContentError('selected commit ignore object is unreadable'));
+      } else {
+        resolve();
+      }
+    });
+  });
+  child.stdin.end(`${entries.map(entry => entry.objectId).join('\n')}\n`, 'ascii');
+  try {
+    await processResult;
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  const output = Buffer.concat(chunks, outputBytes);
+  const contents = new Map<string, Buffer>();
+  let cursor = 0;
+  for (const entry of entries) {
+    const headerEnd = output.indexOf(10, cursor);
+    if (headerEnd < 0) {
+      throw new OutboundContentError('selected commit ignore object response is malformed');
     }
-    if (!isTextPath(relativePath)) continue;
-    if (stat.size > BigInt(MAX_REPOSITORY_TEXT_FILE_BYTES)) {
-      throw new OutboundContentError('repository text file exceeds its per-file byte limit');
+    const header = output.subarray(cursor, headerEnd).toString('ascii');
+    const match = /^([0-9a-f]{40}) blob (\d+)$/.exec(header);
+    if (!match || match[1] !== entry.objectId || Number(match[2]) !== entry.bytes
+      || entry.bytes === undefined) {
+      throw new OutboundContentError('selected commit ignore object identity is invalid');
     }
-    files.push({ path: relativePath, bytes: Number(stat.size) });
+    const contentStart = headerEnd + 1;
+    const contentEnd = contentStart + entry.bytes;
+    if (contentEnd >= output.length || output[contentEnd] !== 10) {
+      throw new OutboundContentError('selected commit ignore object content length is invalid');
+    }
+    const content = Buffer.from(output.subarray(contentStart, contentEnd));
+    verifyCommitBlobContent(entry.objectId, entry.bytes, content);
+    contents.set(entry.path, content);
+    cursor = contentEnd + 1;
+  }
+  if (cursor !== output.length) {
+    throw new OutboundContentError('selected commit ignore object response has trailing bytes');
+  }
+  return contents;
+}
+
+async function walkCommitTree(
+  workDir: string,
+  root: CommitTreeDirectory,
+  rootRules: readonly IgnoreRule[],
+): Promise<GitTreeEntry[]> {
+  const files: GitTreeEntry[] = [];
+  const ignoreReadBudget = { bytesRead: 0 };
+  let level: CommitTreeTraversalItem[] = [{
+    directory: root,
+    relativeDirectory: '',
+    inheritedRules: rootRules,
+  }];
+
+  while (level.length > 0) {
+    const ignoreEntries: GitTreeEntry[] = [];
+    let levelBytes = 0;
+    for (const item of level) {
+      const entry = item.directory.files.get('.gitignore');
+      if (!entry) continue;
+      if (entry.mode !== '100644' && entry.mode !== '100755') {
+        throw new OutboundContentError('symbolic links and reparse points are not allowed');
+      }
+      if (entry.type !== 'blob' || entry.bytes === undefined) {
+        throw new OutboundContentError('repository .gitignore object is unreadable');
+      }
+      const remainingBytes = MAX_GITIGNORE_TOTAL_BYTES - ignoreReadBudget.bytesRead;
+      if (entry.bytes > remainingBytes - levelBytes) {
+        throw new OutboundContentError('repository .gitignore files exceed their aggregate byte limit');
+      }
+      if (entry.bytes > MAX_GITIGNORE_BYTES) {
+        throw new OutboundContentError('repository input exceeds its byte limit');
+      }
+      ignoreEntries.push(entry);
+      levelBytes += entry.bytes;
+    }
+    const ignoreContents = await readCommitBlobsBatch(workDir, ignoreEntries);
+    ignoreReadBudget.bytesRead += levelBytes;
+
+    const nextLevel: CommitTreeTraversalItem[] = [];
+    for (const item of level) {
+      const rules = [...item.inheritedRules];
+      const ignoreEntry = item.directory.files.get('.gitignore');
+      if (ignoreEntry) {
+        const buffer = ignoreContents.get(ignoreEntry.path);
+        if (!buffer) {
+          throw new OutboundContentError('repository .gitignore object is unreadable');
+        }
+        rules.push({
+          base: item.relativeDirectory,
+          matcher: ignoreFactory().add(decodeRepositoryText(buffer)),
+        });
+      }
+
+      const children = [
+        ...[...item.directory.directories.entries()].map(([name, child]) => ({ name, child })),
+        ...[...item.directory.files.entries()].map(([name, entry]) => ({ name, entry })),
+      ].sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+
+      for (const child of children) {
+        const relativePath = item.relativeDirectory
+          ? `${item.relativeDirectory}/${child.name}`
+          : child.name;
+        validatePath(relativePath);
+        if (isHardExcludedPath(relativePath) || child.name === '.gitignore') continue;
+        if (isIgnored(relativePath, rules)) continue;
+
+        if ('child' in child) {
+          nextLevel.push({
+            directory: child.child,
+            relativeDirectory: relativePath,
+            inheritedRules: rules,
+          });
+          continue;
+        }
+        if (child.entry.mode === '120000') {
+          throw new OutboundContentError('symbolic links and reparse points are not allowed');
+        }
+        if (child.entry.type === 'commit') continue;
+        if (!isTextPath(relativePath)) continue;
+        if (child.entry.type !== 'blob'
+          || (child.entry.mode !== '100644' && child.entry.mode !== '100755')
+          || child.entry.bytes === undefined) {
+          throw new OutboundContentError('unknown repository path type');
+        }
+        if (child.entry.bytes > MAX_REPOSITORY_TEXT_FILE_BYTES) {
+          throw new OutboundContentError('repository text file exceeds its per-file byte limit');
+        }
+        files.push(child.entry);
+      }
+    }
+    level = nextLevel;
   }
   return files;
 }
@@ -197,30 +463,26 @@ export async function snapshotRepo(workDir: string, git: SimpleGit): Promise<Rep
   if (!/^[0-9a-f]{40}$/i.test(sha)) {
     throw new OutboundContentError('required repository source identity is missing or unreadable');
   }
-  const recentChanges = (await git.raw(['log', '--format=%H', '--max-count=20'])).trim();
+  const recentChanges = (await git.raw(['log', '--format=%H', '--max-count=20', sha])).trim();
   if (Buffer.byteLength(recentChanges, 'utf8') > MAX_RECENT_CHANGES_BYTES
     || recentChanges.split(/\r?\n/).some(line => !/^[0-9a-f]{40}$/i.test(line))) {
     throw new OutboundContentError('repository history is missing, ambiguous, or exceeds its byte limit');
   }
   const rootRules = [{ base: '', matcher: ignoreFactory().add(DEFAULT_IGNORES) }];
-  const all = await walk(workDir, workDir, '', rootRules, { count: 0 }, { bytesRead: 0 });
+  const commitTree = parseCommitTreeManifest(await readCommitTreeManifest(workDir, sha));
+  const all = await walkCommitTree(workDir, commitTree, rootRules);
   all.sort((a, b) => scoreFile(a.path) - scoreFile(b.path));
 
   const files: RepoFile[] = [];
   let total = 0;
-  const root = await fs.realpath(workDir);
   for (const entry of all) {
     if (files.length >= Math.min(config.MAX_CONTEXT_FILES, MAX_REPOSITORY_TEXT_FILES)) {
       throw new OutboundContentError('repository context exceeds the configured file limit');
     }
-    if (total + entry.bytes > Math.min(config.MAX_CONTEXT_BYTES, MAX_REPOSITORY_CONTEXT_BYTES)) {
+    if (total + (entry.bytes ?? 0) > Math.min(config.MAX_CONTEXT_BYTES, MAX_REPOSITORY_CONTEXT_BYTES)) {
       throw new OutboundContentError('repository context exceeds the configured aggregate byte limit');
     }
-    const absolutePath = path.join(root, ...entry.path.split('/'));
-    const buffer = await readBoundedRepositoryFile(root, absolutePath, MAX_REPOSITORY_TEXT_FILE_BYTES);
-    if (buffer.length !== entry.bytes) {
-      throw new OutboundContentError('repository input changed after classification');
-    }
+    const buffer = await readCommitBlob(workDir, entry, MAX_REPOSITORY_TEXT_FILE_BYTES);
     if (buffer.length === 0) continue;
     const content = decodeRepositoryText(buffer);
     assertSafeOutboundText(content, 'repository text');

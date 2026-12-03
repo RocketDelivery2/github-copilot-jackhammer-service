@@ -212,7 +212,7 @@ export async function readBoundedRepositoryFile(
     await testHook?.('before-file-open', filePath, fileName);
     handle = await fs.open(
       descriptorRelativePath(parentHandle, fileName),
-      constants.O_RDONLY | constants.O_NOFOLLOW,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     await testHook?.('after-open', filePath);
     const opened = await handle.stat({ bigint: true });

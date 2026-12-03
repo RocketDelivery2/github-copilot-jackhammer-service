@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { snapshotRepo } from '../repo.js';
+import { promisify } from 'node:util';
+import { deflateSync } from 'node:zlib';
+import { simpleGit, type SimpleGit } from 'simple-git';
+import { snapshotRepo, verifyCommitBlobContent } from '../repo.js';
 import type { RepoSnapshot } from '../types.js';
 import {
   MAX_GITIGNORE_BYTES,
@@ -13,6 +18,8 @@ import {
 } from '../outbound-content.js';
 
 describe('outbound repository safety', () => {
+  const execFileAsync = promisify(execFile);
+
   async function withFixture<T>(run: (root: string) => Promise<T>): Promise<T> {
     const previousKey = process.env.OPENAI_API_KEY;
     const previousGithub = process.env.GITHUB_TOKEN;
@@ -20,7 +27,7 @@ describe('outbound repository safety', () => {
     process.env.GITHUB_TOKEN = 'test-token';
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'jackhammer-repo-'));
     try {
-      await fs.mkdir(path.join(root, '.git'));
+      await simpleGit(root).init();
       return await run(root);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
@@ -31,10 +38,30 @@ describe('outbound repository safety', () => {
     }
   }
 
-  const git = {
-    revparse: async () => 'abc1234567890123456789012345678901234567\n',
-    raw: async () => 'abc1234567890123456789012345678901234567',
-  } as any;
+  async function commitFixture(root: string): Promise<SimpleGit> {
+    const git = simpleGit(root);
+    await git.add(['-A']);
+    await git.raw([
+      '-c',
+      'user.name=JackHammer Test',
+      '-c',
+      'user.email=jackhammer-tests@example.invalid',
+      'commit',
+      '--allow-empty',
+      '-m',
+      'test fixture',
+    ]);
+    return git;
+  }
+
+  async function snapshotFixture(root: string): Promise<RepoSnapshot> {
+    return snapshotRepo(root, await commitFixture(root));
+  }
+
+  async function removeLooseObject(root: string, git: SimpleGit, revisionPath: string): Promise<void> {
+    const objectId = (await git.revparse([`HEAD:${revisionPath}`])).trim();
+    await fs.rm(path.join(root, '.git', 'objects', objectId.slice(0, 2), objectId.slice(2)));
+  }
 
   const unsupportedDescriptorReadReason =
     `descriptor-relative repository reads are unsupported on ${process.platform}`;
@@ -64,7 +91,23 @@ describe('outbound repository safety', () => {
     };
   }
 
-  itWithHandleVerifiedReads('excludes pem, key, and nested env files from text context', async () => {
+  it('rejects selected-commit blob content with an unexpected length or object identity', () => {
+    const content = Buffer.from('pinned Git content');
+    const objectId = createHash('sha1')
+      .update(`blob ${content.length}\0`, 'ascii')
+      .update(content)
+      .digest('hex');
+    assert.throws(
+      () => verifyCommitBlobContent(objectId, content.length - 1, content),
+      /content length is invalid/,
+    );
+    assert.throws(
+      () => verifyCommitBlobContent('0'.repeat(40), content.length, content),
+      /identity is invalid/,
+    );
+  });
+
+  it('excludes pem, key, and nested env files from text context', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
       await fs.writeFile(path.join(root, 'private.pem'), '-----BEGIN PRIVATE KEY-----');
@@ -76,38 +119,49 @@ describe('outbound repository safety', () => {
       await fs.mkdir(path.join(root, 'nested', '.git'));
       await fs.writeFile(path.join(root, 'nested', '.git', 'config'), '[remote]\nurl=private');
 
-      const snapshot = await snapshotRepo(root, git);
+      const snapshot = await snapshotFixture(root);
       assert.equal(snapshot.files.some(file => /(?:\.pem|\.key|\.env|credentials\.json|\.npmrc|\.git)/i.test(file.path)), false);
     });
   });
 
-  itWithHandleVerifiedReads('refuses symlinks escaping the repository root', async () => {
+  it('refuses symlink entries in the selected commit without following them', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
-      const outside = path.join(root, '..', 'jackhammer-outside.txt');
-      await fs.writeFile(outside, 'outside');
-      try {
-        await fs.symlink(outside, path.join(root, 'escape.md'));
-        await assert.rejects(
-          () => snapshotRepo(root, git),
-          /symbolic links and reparse points are not allowed/,
-        );
-      } finally {
-        await fs.rm(outside, { force: true });
-      }
+      const target = path.join(root, 'symlink-target.txt');
+      await fs.writeFile(target, '../outside.txt');
+      const git = simpleGit(root);
+      await git.add(['-A']);
+      const targetObjectId = (await git.hashObject(target, true)).trim();
+      await git.raw(['update-index', '--add', '--cacheinfo', '120000', targetObjectId, 'escape.md']);
+      await git.raw([
+        '-c',
+        'user.name=JackHammer Test',
+        '-c',
+        'user.email=jackhammer-tests@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'symlink fixture',
+      ]);
+      await assert.rejects(
+        () => snapshotRepo(root, git),
+        /symbolic links and reparse points are not allowed/,
+      );
     });
   });
 
-  itWithHandleVerifiedReads('skips ordinary binary files without reading them', async () => {
+  it('skips ordinary binary files without reading them', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
       await fs.writeFile(path.join(root, 'unexpected.bin'), Buffer.from([0, 1, 2, 3]));
+      const git = await commitFixture(root);
+      await removeLooseObject(root, git, 'unexpected.bin');
       const snapshot = await snapshotRepo(root, git);
       assert.equal(snapshot.files.some(file => file.path === 'unexpected.bin'), false);
     });
   });
 
-  itWithHandleVerifiedReads('skips very large unknown-extension files without reading them', async () => {
+  it('skips very large unknown-extension files without reading them', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
       const unknownFile = await fs.open(path.join(root, 'large.opaque'), 'w');
@@ -116,15 +170,101 @@ describe('outbound repository safety', () => {
       } finally {
         await unknownFile.close();
       }
+      const git = await commitFixture(root);
+      await removeLooseObject(root, git, 'large.opaque');
       const snapshot = await snapshotRepo(root, git);
       assert.deepEqual(snapshot.files.map(file => file.path), ['README.md']);
     });
   });
 
-  itWithHandleVerifiedReads('fails closed when a recognized text file is not valid UTF-8', async () => {
+  it('fails closed when a recognized text file is not valid UTF-8', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, 'README.md'), Buffer.from([0xff, 0xfe, 0xfd]));
-      await assert.rejects(() => snapshotRepo(root, git), /unsupported repository text encoding/);
+      await assert.rejects(() => snapshotFixture(root), /unsupported repository text encoding/);
+    });
+  });
+
+  it('binds snapshot content to the selected commit and excludes local modifications and untracked files', async () => {
+    await withFixture(async root => {
+      const readme = path.join(root, 'README.md');
+      await fs.writeFile(readme, '# Committed');
+      const git = await commitFixture(root);
+      const selectedSha = (await git.revparse(['HEAD'])).trim();
+      await fs.writeFile(readme, '# Modified!');
+      await fs.writeFile(path.join(root, 'untracked.md'), '# Untracked content');
+
+      const snapshot = await snapshotRepo(root, git);
+      assert.equal(snapshot.commitSha, selectedSha);
+      assert.deepEqual(snapshot.files.map(file => [file.path, file.content]), [
+        ['README.md', '# Committed'],
+      ]);
+    });
+  });
+
+  it('keeps content and history pinned when HEAD advances during snapshot creation', async () => {
+    await withFixture(async root => {
+      const readme = path.join(root, 'README.md');
+      await fs.writeFile(readme, '# Selected commit');
+      const git = await commitFixture(root);
+      const selectedSha = (await git.revparse(['HEAD'])).trim();
+      let advanced = false;
+      const movingHeadGit = {
+        revparse: (args: string[]) => git.revparse(args),
+        raw: async (args: string[]) => {
+          const output = await git.raw(args);
+          if (args[0] === 'log' && !advanced) {
+            advanced = true;
+            await fs.writeFile(readme, '# Later commit');
+            await git.add(['README.md']);
+            await git.raw([
+              '-c',
+              'user.name=JackHammer Test',
+              '-c',
+              'user.email=jackhammer-tests@example.invalid',
+              'commit',
+              '-m',
+              'advance fixture head',
+            ]);
+          }
+          return output;
+        },
+      } as unknown as SimpleGit;
+
+      const snapshot = await snapshotRepo(root, movingHeadGit);
+      assert.equal(snapshot.commitSha, selectedSha);
+      assert.equal(snapshot.recentChanges.split(/\r?\n/)[0], selectedSha);
+      assert.equal(snapshot.files[0]?.content, '# Selected commit');
+    });
+  });
+
+  it('rejects selected-commit blob bytes that do not match their object identity before a provider call', async () => {
+    await withFixture(async root => {
+      const readme = path.join(root, 'README.md');
+      await fs.writeFile(readme, '# Committed');
+      const git = await commitFixture(root);
+      const objectId = (await git.revparse(['HEAD:README.md'])).trim();
+      const objectPath = path.join(root, '.git', 'objects', objectId.slice(0, 2), objectId.slice(2));
+      const replacement = Buffer.from('# Altered!!');
+      await fs.chmod(objectPath, 0o666);
+      await fs.writeFile(
+        objectPath,
+        deflateSync(Buffer.concat([Buffer.from(`blob ${replacement.length}\0`), replacement])),
+      );
+
+      const { createTasks } = await import('../openai.js');
+      let providerCalls = 0;
+      await assert.rejects(async () => {
+        const snapshot = await snapshotRepo(root, git);
+        await createTasks(snapshot, null, [], {
+          responses: {
+            create: async () => {
+              providerCalls += 1;
+              return { output_text: '{"tasks":[]}' };
+            },
+          },
+        });
+      }, /corrupt|identity is invalid|content length is invalid/i);
+      assert.equal(providerCalls, 0);
     });
   });
 
@@ -133,7 +273,7 @@ describe('outbound repository safety', () => {
       await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
       await fs.writeFile(path.join(root, 'large.ts'), 'x'.repeat(80_001));
       await assert.rejects(
-        () => snapshotRepo(root, git),
+        () => snapshotFixture(root),
         /per-file byte limit/,
       );
     });
@@ -153,28 +293,28 @@ describe('outbound repository safety', () => {
     });
   });
 
-  itWithHandleVerifiedReads('does not classify nested excluded files as repository context', async () => {
+  it('does not classify nested excluded files as repository context', async () => {
     await withFixture(async root => {
       await fs.mkdir(path.join(root, 'nested'));
       await fs.writeFile(path.join(root, 'nested', 'README.md'), '# Nested');
       await fs.writeFile(path.join(root, 'nested', '.env'), 'API_KEY=secret');
-      const snapshot = await snapshotRepo(root, git);
+      const snapshot = await snapshotFixture(root);
       assert.equal(snapshot.files.some(file => file.path.includes('.env')), false);
     });
   });
 
-  itWithHandleVerifiedReads('does not let nested ignore negation re-include hard-excluded paths', async () => {
+  it('does not let nested ignore negation re-include hard-excluded paths', async () => {
     await withFixture(async root => {
       await fs.mkdir(path.join(root, 'nested'));
       await fs.writeFile(path.join(root, 'nested', '.gitignore'), 'secrets.txt\n!secrets.txt\n');
       await fs.writeFile(path.join(root, 'nested', 'secrets.txt'), 'not-for-context');
       await fs.writeFile(path.join(root, 'nested', 'README.md'), '# Safe nested docs');
-      const snapshot = await snapshotRepo(root, git);
+      const snapshot = await snapshotFixture(root);
       assert.equal(snapshot.files.some(file => file.path.endsWith('secrets.txt')), false);
     });
   });
 
-  itWithHandleVerifiedReads('rejects nested ignore files beyond the aggregate byte limit before provider invocation', async () => {
+  it('rejects nested ignore files beyond the aggregate byte limit before provider invocation', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
       const ignoreContent = '# x\n'.repeat(Math.floor(MAX_GITIGNORE_BYTES / 4));
@@ -193,7 +333,7 @@ describe('outbound repository safety', () => {
       const { createTasks } = await import('../openai.js');
       let providerCalls = 0;
       await assert.rejects(async () => {
-        const snapshot = await snapshotRepo(root, git);
+        const snapshot = await snapshotFixture(root);
         await createTasks(snapshot, null, [], {
           responses: {
             create: async () => {
@@ -207,21 +347,21 @@ describe('outbound repository safety', () => {
     });
   });
 
-  itWithHandleVerifiedReads('does not derive package hints from an ignored package.json', async () => {
+  it('does not derive package hints from an ignored package.json', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, '.gitignore'), 'package.json\n');
       await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
       await fs.writeFile(path.join(root, 'package.json'), '{"name":"ignored"}');
-      const snapshot = await snapshotRepo(root, git);
+      const snapshot = await snapshotFixture(root);
       assert.equal(snapshot.files.some(file => file.path === 'package.json'), false);
       assert.equal(snapshot.packageHints.some(hint => hint.startsWith('package.json:\n')), false);
     });
   });
 
-  itWithHandleVerifiedReads('derives byte-bounded package hints from the validated snapshot files', async () => {
+  it('derives byte-bounded package hints from the validated snapshot files', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, 'README.md'), `# Safe project\n${'é'.repeat(7_000)}`);
-      const snapshot = await snapshotRepo(root, git);
+      const snapshot = await snapshotFixture(root);
       assert.equal(snapshot.packageHints.length, 1);
       assert.ok(Buffer.byteLength(snapshot.packageHints[0], 'utf8') <= 8_000);
       assert.match(snapshot.packageHints[0], /^README\.md:\n/);
@@ -232,8 +372,11 @@ describe('outbound repository safety', () => {
   it('fails closed when a required ignore input is unreadable', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
-      await fs.mkdir(path.join(root, '.gitignore'));
-      await assert.rejects(() => snapshotRepo(root, git));
+      await fs.writeFile(path.join(root, '.gitignore'), Buffer.from([0xff, 0xfe]));
+      await assert.rejects(
+        () => snapshotFixture(root),
+        /unsupported repository text encoding/,
+      );
     });
   });
 
@@ -242,7 +385,7 @@ describe('outbound repository safety', () => {
       const file = path.join(root, 'input.md');
       const replacement = path.join(root, 'replacement.md');
       await fs.writeFile(file, 'original');
-      await fs.writeFile(replacement, 'replacement');
+      await fs.writeFile(replacement, 'modified');
       await assert.rejects(
         () => readBoundedRepositoryFile(root, file, 100, async stage => {
           if (stage === 'after-path-check') {
@@ -251,6 +394,40 @@ describe('outbound repository safety', () => {
           }
         }),
         /identity changed|symbolic link/i,
+      );
+    });
+  });
+
+  itWithHandleVerifiedReads('rejects a regular-file-to-FIFO replacement without blocking', async () => {
+    await withFixture(async root => {
+      const file = path.join(root, 'input.md');
+      await fs.writeFile(file, 'original');
+      const readerModule = new URL('../outbound-content.ts', import.meta.url).href;
+      const childScript = `
+        import { execFileSync } from 'node:child_process';
+        import { rm } from 'node:fs/promises';
+        import { readBoundedRepositoryFile } from ${JSON.stringify(readerModule)};
+        const [root, file] = process.argv.slice(1, 3);
+        try {
+          await readBoundedRepositoryFile(root, file, 100, async stage => {
+            if (stage === 'after-path-check') {
+              await rm(file);
+              execFileSync('mkfifo', [file]);
+            }
+          });
+          process.exitCode = 1;
+        } catch (error) {
+          process.exitCode = String(error).includes('identity changed') ? 0 : 2;
+        }
+      `;
+      await execFileAsync(
+        process.execPath,
+        ['--import', 'tsx', '--input-type=module', '-e', childScript, root, file],
+        {
+          cwd: process.cwd(),
+          timeout: 5_000,
+          windowsHide: true,
+        },
       );
     });
   });
@@ -323,31 +500,22 @@ describe('outbound repository safety', () => {
     });
   });
 
-  it('fails closed before provider invocation when opened-handle containment is unsupported', async context => {
+  it('keeps the path-based reader fail-closed on unsupported platforms', async context => {
     if (process.platform === 'linux') {
-      context.skip('Linux opened-handle containment is verified through /proc/self/fd');
+      context.skip('the descriptor-relative helper is supported on Linux');
       return;
     }
     await withFixture(async root => {
-      await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
-      const { createTasks } = await import('../openai.js');
-      let providerCalls = 0;
-      await assert.rejects(async () => {
-        const snapshot = await snapshotRepo(root, git);
-        await createTasks(snapshot, null, [], {
-          responses: {
-            create: async () => {
-              providerCalls += 1;
-              return { output_text: '{"tasks":[]}' };
-            },
-          },
-        });
-      }, /descriptor-relative repository reads are unsupported on/);
-      assert.equal(providerCalls, 0);
+      const file = path.join(root, 'README.md');
+      await fs.writeFile(file, '# Safe project');
+      await assert.rejects(
+        () => readBoundedRepositoryFile(root, file, 100),
+        /descriptor-relative repository reads are unsupported on/,
+      );
     });
   });
 
-  it('refuses Windows junctions when the platform permits creating one', async context => {
+  it('reads the selected commit blob despite a Windows working-tree junction replacement', async context => {
     if (process.platform !== 'win32') {
       context.skip('Windows-specific junction qualification');
       return;
@@ -355,10 +523,13 @@ describe('outbound repository safety', () => {
     await withFixture(async root => {
       const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'jackhammer-outside-'));
       try {
-        await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
+        const readme = path.join(root, 'README.md');
+        await fs.writeFile(readme, '# Committed content');
         await fs.writeFile(path.join(outside, 'README.md'), 'outside');
+        const git = await commitFixture(root);
+        await fs.rm(readme);
         try {
-          await fs.symlink(outside, path.join(root, 'junction'), 'junction');
+          await fs.symlink(outside, readme, 'junction');
         } catch (error) {
           if (typeof error === 'object' && error !== null && 'code' in error
             && (error.code === 'EPERM' || error.code === 'EACCES')) {
@@ -367,10 +538,8 @@ describe('outbound repository safety', () => {
           }
           throw error;
         }
-        await assert.rejects(
-          () => snapshotRepo(root, git),
-          /symbolic links and reparse points are not allowed/,
-        );
+        const snapshot = await snapshotRepo(root, git);
+        assert.deepEqual(snapshot.files.map(file => file.content), ['# Committed content']);
       } finally {
         await fs.rm(outside, { recursive: true, force: true });
       }
