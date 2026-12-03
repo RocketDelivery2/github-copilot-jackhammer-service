@@ -476,6 +476,7 @@ export async function snapshotRepo(workDir: string, git: SimpleGit): Promise<Rep
   const files: RepoFile[] = [];
   let total = 0;
   for (const entry of all) {
+    if (entry.bytes === 0) continue;
     if (files.length >= Math.min(config.MAX_CONTEXT_FILES, MAX_REPOSITORY_TEXT_FILES)) {
       throw new OutboundContentError('repository context exceeds the configured file limit');
     }

@@ -177,6 +177,27 @@ describe('outbound repository safety', () => {
     });
   });
 
+  it('skips empty text blobs before enforcing the selected-file limit', async () => {
+    await withFixture(async root => {
+      await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
+      for (let index = 0; index < 79; index += 1) {
+        await fs.writeFile(path.join(root, `content-${index}.md`), `content ${index}`);
+      }
+      await fs.writeFile(path.join(root, 'zz-empty.md'), '');
+
+      const previousLimit = process.env.MAX_CONTEXT_FILES;
+      process.env.MAX_CONTEXT_FILES = '80';
+      try {
+        const snapshot = await snapshotFixture(root);
+        assert.equal(snapshot.files.length, 80);
+        assert.equal(snapshot.files.some(file => file.path === 'zz-empty.md'), false);
+      } finally {
+        if (previousLimit === undefined) delete process.env.MAX_CONTEXT_FILES;
+        else process.env.MAX_CONTEXT_FILES = previousLimit;
+      }
+    });
+  });
+
   it('fails closed when a recognized text file is not valid UTF-8', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, 'README.md'), Buffer.from([0xff, 0xfe, 0xfd]));
