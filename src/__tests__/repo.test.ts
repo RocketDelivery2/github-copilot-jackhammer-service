@@ -13,6 +13,7 @@ import type { RepoSnapshot } from '../types.js';
 import {
   MAX_GITIGNORE_BYTES,
   MAX_GITIGNORE_TOTAL_BYTES,
+  MAX_REPOSITORY_TEXT_FILES,
   derivePackageHints,
   readBoundedRepositoryFile,
 } from '../outbound-content.js';
@@ -179,22 +180,17 @@ describe('outbound repository safety', () => {
 
   it('skips empty text blobs before enforcing the selected-file limit', async () => {
     await withFixture(async root => {
+      const { config } = await import('../config.js');
+      const fileLimit = Math.min(config.MAX_CONTEXT_FILES, MAX_REPOSITORY_TEXT_FILES);
       await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
-      for (let index = 0; index < 79; index += 1) {
+      for (let index = 1; index < fileLimit; index += 1) {
         await fs.writeFile(path.join(root, `content-${index}.md`), `content ${index}`);
       }
       await fs.writeFile(path.join(root, 'zz-empty.md'), '');
 
-      const previousLimit = process.env.MAX_CONTEXT_FILES;
-      process.env.MAX_CONTEXT_FILES = '80';
-      try {
-        const snapshot = await snapshotFixture(root);
-        assert.equal(snapshot.files.length, 80);
-        assert.equal(snapshot.files.some(file => file.path === 'zz-empty.md'), false);
-      } finally {
-        if (previousLimit === undefined) delete process.env.MAX_CONTEXT_FILES;
-        else process.env.MAX_CONTEXT_FILES = previousLimit;
-      }
+      const snapshot = await snapshotFixture(root);
+      assert.equal(snapshot.files.length, fileLimit);
+      assert.equal(snapshot.files.some(file => file.path === 'zz-empty.md'), false);
     });
   });
 
