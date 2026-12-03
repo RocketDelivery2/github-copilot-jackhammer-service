@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
-import fs from 'node:fs/promises';
+import fs, { type FileHandle } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -501,6 +501,41 @@ describe('outbound repository safety', () => {
         }),
         /identity changed while reading/,
       );
+    });
+  });
+
+  itWithHandleVerifiedReads('closes opened handles after a post-open failure', async () => {
+    await withFixture(async root => {
+      const directory = path.join(root, 'nested');
+      const file = path.join(directory, 'input.md');
+      await fs.mkdir(directory);
+      await fs.writeFile(file, 'safe content');
+
+      const openedHandles = new Set<FileHandle>();
+      const closeCalls = new Map<FileHandle, number>();
+      await assert.rejects(
+        () => readBoundedRepositoryFile(root, file, 100, async (stage, _filePath, _component, handle) => {
+          if (handle && (stage === 'after-root-open'
+            || stage === 'after-directory-open'
+            || stage === 'after-open')) {
+            openedHandles.add(handle);
+            const close = handle.close.bind(handle);
+            handle.close = async () => {
+              await close();
+              closeCalls.set(handle, (closeCalls.get(handle) ?? 0) + 1);
+            };
+          }
+          if (stage === 'after-open') {
+            throw new Error('injected post-open failure');
+          }
+        }),
+        /injected post-open failure/,
+      );
+
+      assert.equal(openedHandles.size, 3);
+      for (const handle of openedHandles) {
+        assert.equal(closeCalls.get(handle), 1);
+      }
     });
   });
 

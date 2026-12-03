@@ -73,6 +73,7 @@ export type BoundedReadTestHook = (
   stage: BoundedReadStage,
   filePath: string,
   component?: string,
+  handle?: FileHandle,
 ) => void | Promise<void>;
 
 function assertContained(root: string, target: string): void {
@@ -184,7 +185,7 @@ export async function readBoundedRepositoryFile(
   try {
     const rootHandle = await openDirectoryFromFilesystemRoot(canonicalRoot);
     directoryHandles.push(rootHandle);
-    await testHook?.('after-root-open', filePath);
+    await testHook?.('after-root-open', filePath, undefined, rootHandle);
 
     let parentHandle = rootHandle;
     for (const component of components.slice(0, -1)) {
@@ -206,7 +207,7 @@ export async function readBoundedRepositoryFile(
         throw new OutboundContentError('unsupported or reparse repository path type');
       }
       parentHandle = directoryHandle;
-      await testHook?.('after-directory-open', filePath, component);
+      await testHook?.('after-directory-open', filePath, component, directoryHandle);
     }
 
     const fileName = components[components.length - 1];
@@ -215,7 +216,7 @@ export async function readBoundedRepositoryFile(
       descriptorRelativePath(parentHandle, fileName),
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
-    await testHook?.('after-open', filePath);
+    await testHook?.('after-open', filePath, undefined, handle);
     const opened = await handle.stat({ bigint: true });
     if (!sameIdentity(beforePath, opened) || opened.size > BigInt(maximumBytes)) {
       throw new OutboundContentError('repository input identity changed before reading');
