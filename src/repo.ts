@@ -193,7 +193,7 @@ async function readCommitTreeManifest(workDir: string, commitSha: string): Promi
   try {
     const { stdout } = await execFileAsync(
       'git',
-      ['ls-tree', '-r', '-l', '-z', '--full-tree', commitSha],
+      ['--no-replace-objects', 'ls-tree', '-r', '-l', '-z', '--full-tree', commitSha],
       {
         cwd: workDir,
         encoding: 'buffer',
@@ -250,7 +250,7 @@ async function readCommitBlob(
   try {
     ({ stdout } = await execFileAsync(
       'git',
-      ['cat-file', 'blob', entry.objectId],
+      ['--no-replace-objects', 'cat-file', 'blob', entry.objectId],
       {
         cwd: workDir,
         encoding: 'buffer',
@@ -279,7 +279,7 @@ async function readCommitBlobsBatch(
   if (entries.length === 0) return new Map();
   const expectedContentBytes = entries.reduce((total, entry) => total + (entry.bytes ?? 0), 0);
   const maximumOutputBytes = expectedContentBytes + entries.length * 96;
-  const child = spawn('git', ['cat-file', '--batch'], {
+  const child = spawn('git', ['--no-replace-objects', 'cat-file', '--batch'], {
     cwd: workDir,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
@@ -463,7 +463,13 @@ export async function snapshotRepo(workDir: string, git: SimpleGit): Promise<Rep
   if (!/^[0-9a-f]{40}$/i.test(sha)) {
     throw new OutboundContentError('required repository source identity is missing or unreadable');
   }
-  const recentChanges = (await git.raw(['log', '--format=%H', '--max-count=20', sha])).trim();
+  const recentChanges = (await git.raw([
+    '--no-replace-objects',
+    'log',
+    '--format=%H',
+    '--max-count=20',
+    sha,
+  ])).trim();
   if (Buffer.byteLength(recentChanges, 'utf8') > MAX_RECENT_CHANGES_BYTES
     || recentChanges.split(/\r?\n/).some(line => !/^[0-9a-f]{40}$/i.test(line))) {
     throw new OutboundContentError('repository history is missing, ambiguous, or exceeds its byte limit');

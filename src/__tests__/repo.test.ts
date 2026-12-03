@@ -222,6 +222,48 @@ describe('outbound repository safety', () => {
     });
   });
 
+  it('ignores replacement refs when binding snapshot content and history', async () => {
+    await withFixture(async root => {
+      const readme = path.join(root, 'README.md');
+      await fs.writeFile(readme, '# Base commit');
+      const git = await commitFixture(root);
+      const baseSha = (await git.revparse(['HEAD'])).trim();
+
+      await fs.writeFile(readme, '# Selected commit');
+      await git.add(['README.md']);
+      await git.raw([
+        '-c',
+        'user.name=JackHammer Test',
+        '-c',
+        'user.email=jackhammer-tests@example.invalid',
+        'commit',
+        '-m',
+        'selected commit',
+      ]);
+      const selectedSha = (await git.revparse(['HEAD'])).trim();
+
+      await fs.writeFile(readme, '# Replacement commit');
+      await git.add(['README.md']);
+      const replacementTree = (await git.raw(['write-tree'])).trim();
+      const replacementSha = (await git.raw([
+        '-c',
+        'user.name=JackHammer Test',
+        '-c',
+        'user.email=jackhammer-tests@example.invalid',
+        'commit-tree',
+        replacementTree,
+        '-m',
+        'replacement root',
+      ])).trim();
+      await git.raw(['replace', selectedSha, replacementSha]);
+
+      const snapshot = await snapshotRepo(root, git);
+      assert.equal(snapshot.commitSha, selectedSha);
+      assert.equal(snapshot.files.find(file => file.path === 'README.md')?.content, '# Selected commit');
+      assert.deepEqual(snapshot.recentChanges.split(/\r?\n/), [selectedSha, baseSha]);
+    });
+  });
+
   it('keeps content and history pinned when HEAD advances during snapshot creation', async () => {
     await withFixture(async root => {
       const readme = path.join(root, 'README.md');
@@ -233,7 +275,7 @@ describe('outbound repository safety', () => {
         revparse: (args: string[]) => git.revparse(args),
         raw: async (args: string[]) => {
           const output = await git.raw(args);
-          if (args[0] === 'log' && !advanced) {
+          if (args.includes('log') && !advanced) {
             advanced = true;
             await fs.writeFile(readme, '# Later commit');
             await git.add(['README.md']);
