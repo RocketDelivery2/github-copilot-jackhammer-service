@@ -174,6 +174,45 @@ test('refuses secrets, history overwrite, and non-fast-forward pushes', async ()
   }
 });
 
+test('refuses to publish any GitHub token family and redacts tokens from git failures', async () => {
+  const { remote, cleanup } = await bareRemote();
+  const scratch = await mkdtemp(path.join(tmpdir(), 'jh-report-tokens-'));
+  try {
+    for (const prefix of ['gho', 'ghu', 'ghs', 'ghr']) {
+      const token = `${prefix}_${'Ab1'.repeat(12)}`;
+      const leaked = report('grok', 'JH-TOKEN', '2026-12-04T06:14:00Z').replace('issue 297', token);
+      const rejected = await publishAgentReport({
+        agent: 'grok',
+        taskId: 'JH-TOKEN',
+        reportUtf8: leaked,
+        remoteUrl: remote,
+        scratchDir: path.join(scratch, prefix),
+      });
+      assert.equal(rejected.ok, false, prefix);
+      if (!rejected.ok) assert.equal(rejected.code, 'SANITIZATION_REJECTED', prefix);
+      assert.equal(JSON.stringify(rejected).includes(token), false, prefix);
+    }
+    const branches = spawnSync('git', ['branch', '--list', 'jh-agent-report-*'], { cwd: remote, encoding: 'utf8' });
+    assert.equal(branches.stdout.trim(), '');
+
+    const token = `ghs_${'Ab1'.repeat(12)}`;
+    const missingRemote = path.join(scratch, token, 'origin.git');
+    const failed = await publishAgentReport({
+      agent: 'grok',
+      taskId: 'JH-REDACT',
+      reportUtf8: report('grok', 'JH-REDACT', '2026-12-04T06:15:00Z'),
+      remoteUrl: missingRemote,
+      scratchDir: path.join(scratch, 'redact'),
+    });
+    assert.equal(failed.ok, false);
+    if (!failed.ok) assert.equal(failed.code, 'GIT_FAILED');
+    assert.equal(JSON.stringify(failed).includes(token), false);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+    await cleanup();
+  }
+});
+
 test('fails closed when the remote is not writable and redacts GitHub userinfo', async () => {
   const { remote, cleanup } = await bareRemote();
   const scratch = await mkdtemp(path.join(tmpdir(), 'jh-report-perm-'));

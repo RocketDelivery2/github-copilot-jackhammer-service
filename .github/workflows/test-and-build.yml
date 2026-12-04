@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     # Report branches carry handoff notes only. pull_request checks are unchanged.
+    # Limitation: push filters are read from the workflow file in the pushed
+    # commit. Report branches created before this filter reached main keep the
+    # old file and still run test-and-build on push until recreated from main.
     branches-ignore:
       - 'jh-agent-report-*'
   workflow_dispatch:

@@ -32,6 +32,9 @@ const UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const SECRET_PATTERNS: readonly RegExp[] = [
   /x-access-token/i,
   /\bghp_[A-Za-z0-9]{8,}\b/,
+  // GitHub OAuth (gho_), user-to-server (ghu_), server-to-server / Actions
+  // GITHUB_TOKEN (ghs_), and refresh (ghr_) token families.
+  /\bgh[ousr]_[A-Za-z0-9]{8,}\b/,
   /\bgithub_pat_[A-Za-z0-9_]{8,}\b/,
   /\bsk-[A-Za-z0-9]{8,}\b/,
   /\bsk-ant-[A-Za-z0-9]/,
@@ -171,7 +174,7 @@ export function redactUntrustedText(text: string): string {
   return text
     .replace(/x-access-token:[^@\s]+/gi, 'x-access-token:[REDACTED]')
     .replace(/https?:\/\/[^/\s:@]+:[^@\s]+@/gi, 'https://[REDACTED]@')
-    .replace(/\bghp_[A-Za-z0-9]+\b/g, '[REDACTED]')
+    .replace(/\bgh[pousr]_[A-Za-z0-9]+\b/g, '[REDACTED]')
     .replace(/\bgithub_pat_[A-Za-z0-9_]+\b/g, '[REDACTED]');
 }
 
