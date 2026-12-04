@@ -2,15 +2,15 @@
 
 ## Scope
 
-This repository uses three workflows for low-risk PR automation:
+This repository uses four workflows for low-risk PR automation:
 
 1. `.github/workflows/auto-merge.yml`
-2. `.github/workflows/dependabot-auto-approve.yml`
-3. `.github/workflows/dependabot-auto-merge.yml`
+2. `.github/workflows/safe-automerge.yml`
+3. `.github/workflows/dependabot-auto-approve.yml`
+4. `.github/workflows/dependabot-auto-merge.yml`
 
-The `auto-merge.yml` workflow only arms squash auto-merge for approved bot-authored PRs.
-Human-authored PRs are always blocked, even if they carry the `auto-merge` label.
-`dependabot-auto-merge.yml` handles Dependabot separately with the same merge-readiness checks.
+The two general automation workflows are `auto-merge.yml` and `safe-automerge.yml`.
+The two Dependabot workflows handle Dependabot separately.
 
 Automation is deterministic and fail-closed. If any required gate fails, no new approval or auto-merge arming occurs.
 
@@ -19,20 +19,37 @@ Automation is deterministic and fail-closed. If any required gate fails, no new 
 ### `auto-merge.yml`
 
 - `pull_request` on `main` for: `opened`, `synchronize`, `reopened`, `ready_for_review`, `labeled`, `unlabeled`
-- `create` for branch creation (opens a draft PR to `main` when one does not already exist)
+- `create` for branch creation (opens a draft PR to `main` when one does not already exist). Branches named `jh-agent-report-*` are excluded from draft creation. GitHub Actions compares that ref and evaluates `startsWith` without regard to case, so `MAIN` and `JH-agent-report-*` are excluded too.
+
+The `approve-and-merge` job also unconditionally blocks `jh-agent-report-*` head branches, compared without regard to case, before approval or auto-merge decisions. This applies regardless of draft/readiness state or labels. The report-branch rule is independent of the ordinary eligibility gates; non-report branches continue through those gates unchanged.
+
+### `safe-automerge.yml`
+
+- `pull_request_target` on `main` for: `opened`, `synchronize`, `reopened`, `ready_for_review`, `labeled`, `unlabeled`
+- `workflow_dispatch` with a required `pr_number` input
+
+For both triggers, the workflow resolves the PR number and fetches that PR's metadata before evaluating the head branch. A `jh-agent-report-*` head, compared without regard to case, unconditionally blocks auto-merge arming, independent of labels or readiness. The workflow suppresses its automatic blocked-PR comment for these report branches as well.
+
+**Default-branch activation:** GitHub runs a `pull_request_target` workflow file from the base repository's default branch, not from the pull request's head. Therefore a passing test or CI run on PR #317 does not activate the revised `safe-automerge.yml`; that version must first reach `main`. See [GitHub's `pull_request_target` security guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
+
+**Actions event policy:** GitHub documents that, beginning December 2, 2026, affected public repositories block `pull_request_target` by default unless an applicable Actions event policy explicitly permits it. This event policy is separate from workflow YAML and the setting that merely enables Actions or allowlists action dependencies. As checked on December 4, 2026, the repository Actions policies API returned zero repository-scoped policies; this does not establish whether any higher-level policy applies or whether `pull_request_target` is effectively permitted. Verify the effective policy in GitHub Actions policy settings/insights before relying on this workflow; do not assume the event is allowed. See [About Actions policies](https://docs.github.com/en/actions/concepts/about-actions-policies) and [GitHub's event-policy guidance](https://docs.github.com/en/actions/how-tos/administer/control-workflow-execution).
+
+The policy regression tests inspect workflow conditions and gate ordering. A successful static policy test or PR CI run does not demonstrate that GitHub permitted the event or executed the updated `pull_request_target` workflow. Runtime execution must be verified separately after the workflow version is active on the default branch and the effective event policy permits it.
 
 ### Dependabot workflows
 
 - `pull_request_target` for: `opened`, `synchronize`, `reopened`, `labeled`, `unlabeled`, `ready_for_review`
 
-## Shared deny labels
+## Deny labels
 
-All workflows hard-block when any of these labels are present:
+`auto-merge.yml` and both Dependabot workflows hard-block when any of these labels are present:
 
 - `security`
 - `breaking-change`
 - `do-not-merge`
 - `no-auto-merge`
+
+`safe-automerge.yml` explicitly blocks `security`, `breaking-change`, and `do-not-merge`. Its `jh-agent-report-*` exclusion is separate from labels and cannot be overridden by an opt-in label.
 
 ## Safety gates
 
