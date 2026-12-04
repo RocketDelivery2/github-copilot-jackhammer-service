@@ -19,7 +19,7 @@ function snapshot(overrides: Partial<RepoSnapshot> = {}): RepoSnapshot {
     generatedAt: '2026-11-28T00:00:00.000Z',
     fileCount: 1,
     files: [repoFile('README.md', '# Safe project')],
-    recentChanges: 'cb97f93 baseline',
+    recentChanges: 'cb97f9330c4a370630460a6191822fdadb14bc58',
     packageHints: ['README.md:\n# Safe project'],
     ...overrides,
   };

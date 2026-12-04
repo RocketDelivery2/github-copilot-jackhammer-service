@@ -56,7 +56,7 @@ type ResponsesClient = {
 };
 
 export function validateTaskCreationSnapshot(snapshot: RepoSnapshot): void {
-  if (!snapshot.commitSha || !/^[0-9a-f]{40}$/i.test(snapshot.commitSha)) {
+  if (!snapshot.commitSha || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(snapshot.commitSha)) {
     throw new Error('Outbound content rejected: missing or ambiguous repository source identity');
   }
   if (!Array.isArray(snapshot.files) || snapshot.files.length === 0
@@ -76,6 +76,45 @@ export function validateTaskCreationSnapshot(snapshot: RepoSnapshot): void {
   }
   assertWithinUtf8Limit(snapshot.recentChanges, MAX_RECENT_CHANGES_BYTES, 'repository history');
   assertSafeOutboundText(snapshot.recentChanges, 'repository history');
+  const objectIdPattern = snapshot.commitSha.length === 64
+    ? /^[0-9a-f]{64}$/i
+    : /^[0-9a-f]{40}$/i;
+  if (snapshot.recentChanges.split(/\r?\n/).some(line => !objectIdPattern.test(line))) {
+    throw new OutboundContentError('repository history contains an invalid object identity');
+  }
+  if (snapshot.coverage) {
+    const coverage = snapshot.coverage;
+    const counts = [
+      coverage.eligibleTextFileCount,
+      coverage.selectedTextFileCount,
+      coverage.omittedTextFileCount,
+    ];
+    if (counts.some(count => !Number.isSafeInteger(count) || count < 0)
+      || coverage.selectedTextFileCount !== snapshot.files.length
+      || coverage.eligibleTextFileCount
+        !== coverage.selectedTextFileCount + coverage.omittedTextFileCount
+      || !coverage.omissionReasons || typeof coverage.omissionReasons !== 'object') {
+      throw new OutboundContentError('repository coverage metadata is invalid');
+    }
+    const validReasons = new Set([
+      'empty-file',
+      'per-file-byte-limit',
+      'file-count-limit',
+      'aggregate-byte-limit',
+      'sensitive-content',
+      'unsupported-content',
+    ]);
+    let omittedReasonCount = 0;
+    for (const [reason, count] of Object.entries(coverage.omissionReasons)) {
+      if (!validReasons.has(reason) || !Number.isSafeInteger(count) || count <= 0) {
+        throw new OutboundContentError('repository coverage omission metadata is invalid');
+      }
+      omittedReasonCount += count;
+    }
+    if (omittedReasonCount !== coverage.omittedTextFileCount) {
+      throw new OutboundContentError('repository coverage omission metadata is inconsistent');
+    }
+  }
   if (!Array.isArray(snapshot.packageHints) || snapshot.packageHints.length > 4) {
     throw new OutboundContentError('package hints exceed their count limit');
   }

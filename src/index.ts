@@ -489,7 +489,12 @@ async function runOnce(): Promise<void> {
   }
 
   // 4. No queue items and no active work: generate new tasks from repo snapshot.
-  console.log(`Snapshot ${snapshot.commitSha}: ${snapshot.fileCount} files; asking OpenAI for tasks...`);
+  const coverage = snapshot.coverage;
+  console.log(
+    `Snapshot ${snapshot.commitSha}: ${snapshot.fileCount} selected of `
+    + `${coverage?.eligibleTextFileCount ?? 'unknown'} eligible text files`
+    + `${coverage && coverage.omittedTextFileCount > 0 ? `; ${coverage.omittedTextFileCount} omitted` : ''}; asking OpenAI for tasks...`,
+  );
   const tasks = await createTasks(
     snapshot,
     undefined,

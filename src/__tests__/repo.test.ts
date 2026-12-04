@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 import fs, { type FileHandle } from 'node:fs/promises';
 import os from 'node:os';
@@ -8,7 +8,12 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { deflateSync } from 'node:zlib';
 import { simpleGit, type SimpleGit } from 'simple-git';
-import { snapshotRepo, verifyCommitBlobContent } from '../repo.js';
+import {
+  createTrustedGit,
+  snapshotRepo,
+  verifyCommitBlobContent,
+  verifyGitObjectContent,
+} from '../repo.js';
 import type { RepoSnapshot } from '../types.js';
 import {
   MAX_GITIGNORE_BYTES,
@@ -59,6 +64,49 @@ describe('outbound repository safety', () => {
     return snapshotRepo(root, await commitFixture(root));
   }
 
+  async function writeLooseObject(
+    root: string,
+    type: 'blob' | 'tree' | 'commit',
+    content: Buffer,
+    format: 'sha1' | 'sha256' = 'sha1',
+  ): Promise<string> {
+    const objectId = createHash(format)
+      .update(`${type} ${content.length}\0`, 'ascii')
+      .update(content)
+      .digest('hex');
+    const objectPath = path.join(root, '.git', 'objects', objectId.slice(0, 2), objectId.slice(2));
+    try {
+      await fs.access(objectPath);
+      return objectId;
+    } catch (error) {
+      if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'ENOENT') {
+        throw error;
+      }
+    }
+    await fs.mkdir(path.dirname(objectPath), { recursive: true });
+    await fs.writeFile(
+      objectPath,
+      deflateSync(Buffer.concat([Buffer.from(`${type} ${content.length}\0`, 'ascii'), content])),
+    );
+    return objectId;
+  }
+
+  async function pointHeadAtTree(
+    root: string,
+    git: SimpleGit,
+    treeObjectId: string,
+    message: string,
+  ): Promise<string> {
+    const commit = Buffer.from(
+      `tree ${treeObjectId}\nauthor JackHammer Test <jackhammer-tests@example.invalid> 1700000000 +0000\n`
+      + `committer JackHammer Test <jackhammer-tests@example.invalid> 1700000000 +0000\n\n${message}\n`,
+      'utf8',
+    );
+    const commitObjectId = await writeLooseObject(root, 'commit', commit);
+    await git.raw(['update-ref', 'HEAD', commitObjectId]);
+    return commitObjectId;
+  }
+
   async function removeLooseObject(root: string, git: SimpleGit, revisionPath: string): Promise<void> {
     const objectId = (await git.revparse([`HEAD:${revisionPath}`])).trim();
     await fs.rm(path.join(root, '.git', 'objects', objectId.slice(0, 2), objectId.slice(2)));
@@ -106,6 +154,50 @@ describe('outbound repository safety', () => {
       () => verifyCommitBlobContent('0'.repeat(40), content.length, content),
       /identity is invalid/,
     );
+    assert.throws(
+      () => verifyGitObjectContent('0'.repeat(40), 'blob', content, 'sha1'),
+      /identity is invalid/,
+    );
+    const sha256Id = createHash('sha256')
+      .update(`blob ${content.length}\0`, 'ascii')
+      .update(content)
+      .digest('hex');
+    assert.equal(verifyGitObjectContent(sha256Id, 'blob', content, 'sha256'), content);
+    assert.throws(
+      () => verifyGitObjectContent('a'.repeat(40), 'blob', content, 'sha256'),
+      /identifier is malformed/,
+    );
+  });
+
+  it('reads a real SHA-256 Git object chain when the installed Git supports it', async context => {
+    const previousKey = process.env.OPENAI_API_KEY;
+    const previousGithub = process.env.GITHUB_TOKEN;
+    process.env.OPENAI_API_KEY = 'test-key';
+    process.env.GITHUB_TOKEN = 'test-token';
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'jackhammer-sha256-'));
+    try {
+      const git = simpleGit(root);
+      try {
+        await git.raw(['init', '--object-format=sha256']);
+      } catch (error) {
+        if (/object-format|sha256|unknown option|unsupported/i.test(String(error))) {
+          context.skip('installed Git does not support SHA-256 repositories');
+          return;
+        }
+        throw error;
+      }
+      await fs.writeFile(path.join(root, 'README.md'), '# SHA-256 source');
+      const committedGit = await commitFixture(root);
+      const snapshot = await snapshotRepo(root, committedGit);
+      assert.equal(snapshot.commitSha.length, 64);
+      assert.deepEqual(snapshot.files.map(file => file.content), ['# SHA-256 source']);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+      if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = previousKey;
+      if (previousGithub === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = previousGithub;
+    }
   });
 
   it('excludes pem, key, and nested env files from text context', async () => {
@@ -194,6 +286,87 @@ describe('outbound repository safety', () => {
     });
   });
 
+  it('selects deterministic partial snapshots for 0, 80, 81, and 200-plus eligible files', async () => {
+    await withFixture(async root => {
+      await fs.writeFile(path.join(root, 'payload.bin'), Buffer.from([0, 1, 2, 3]));
+      await assert.rejects(() => snapshotFixture(root), /required repository text context is missing/);
+    });
+
+    for (const fileCount of [80, 81, 205]) {
+      await withFixture(async root => {
+        const order = Array.from({ length: fileCount }, (_, index) => index);
+        if (fileCount === 205) order.reverse();
+        for (const index of order) {
+          await fs.writeFile(
+            path.join(root, `file-${String(index).padStart(3, '0')}.md`),
+            `content ${index}`,
+          );
+        }
+        const snapshot = await snapshotFixture(root);
+        assert.equal(snapshot.coverage?.eligibleTextFileCount, fileCount);
+        assert.equal(snapshot.files.length, MAX_REPOSITORY_TEXT_FILES);
+        assert.equal(snapshot.coverage?.selectedTextFileCount, MAX_REPOSITORY_TEXT_FILES);
+        assert.equal(snapshot.coverage?.omittedTextFileCount, fileCount - MAX_REPOSITORY_TEXT_FILES);
+        assert.equal(
+          snapshot.coverage?.omissionReasons['file-count-limit'],
+          fileCount - MAX_REPOSITORY_TEXT_FILES || undefined,
+        );
+        assert.deepEqual(
+          snapshot.files.map(file => file.path),
+          Array.from(
+            { length: Math.min(fileCount, MAX_REPOSITORY_TEXT_FILES) },
+            (_, index) => `file-${String(index).padStart(3, '0')}.md`,
+          ),
+        );
+      });
+    }
+
+    let firstOrder: string[] | undefined;
+    for (const reverse of [false, true]) {
+      await withFixture(async root => {
+        const order = Array.from({ length: 81 }, (_, index) => index);
+        if (reverse) order.reverse();
+        for (const index of order) {
+          await fs.writeFile(
+            path.join(root, `stable-${String(index).padStart(3, '0')}.md`),
+            `content ${index}`,
+          );
+        }
+        const snapshot = await snapshotFixture(root);
+        const paths = snapshot.files.map(file => file.path);
+        if (firstOrder) assert.deepEqual(paths, firstOrder);
+        else firstOrder = paths;
+      });
+    }
+  });
+
+  it('omits sensitive snapshot content from provider input and records only a sanitized reason', async () => {
+    await withFixture(async root => {
+      const credential = `github_pat_${'A'.repeat(30)}`;
+      await fs.writeFile(path.join(root, 'README.md'), `private test fixture ${credential}`);
+      await fs.mkdir(path.join(root, 'src'));
+      await fs.writeFile(path.join(root, 'src', 'safe.ts'), 'export const safe = true;');
+      const snapshot = await snapshotFixture(root);
+      assert.deepEqual(snapshot.files.map(file => file.path), ['src/safe.ts']);
+      assert.equal(snapshot.coverage?.omittedTextFileCount, 1);
+      assert.deepEqual(snapshot.coverage?.omissionReasons, { 'sensitive-content': 1 });
+      assert.equal(JSON.stringify(snapshot).includes(credential), false);
+
+      const { createTasks } = await import('../openai.js');
+      let providerInput = '';
+      await createTasks(snapshot, null, [], {
+        responses: {
+          create: async request => {
+            providerInput = JSON.stringify(request);
+            return { output_text: '{"tasks":[]}' };
+          },
+        },
+      });
+      assert.equal(providerInput.includes(credential), false);
+      assert.equal(providerInput.includes('sensitive-content=1'), true);
+    });
+  });
+
   it('fails closed when a recognized text file is not valid UTF-8', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, 'README.md'), Buffer.from([0xff, 0xfe, 0xfd]));
@@ -215,6 +388,75 @@ describe('outbound repository safety', () => {
       assert.deepEqual(snapshot.files.map(file => [file.path, file.content]), [
         ['README.md', '# Committed'],
       ]);
+    });
+  });
+
+  it('rejects tree-entry replacement even when the changed content is otherwise a valid blob', async () => {
+    await withFixture(async root => {
+      await fs.writeFile(path.join(root, 'README.md'), '# Original');
+      const git = await commitFixture(root);
+      const blobId = (await git.revparse(['HEAD:README.md'])).trim();
+      const originalTree = Buffer.concat([
+        Buffer.from('100644 README.md\0', 'ascii'),
+        Buffer.from(blobId, 'hex'),
+      ]);
+      const treeId = await writeLooseObject(root, 'tree', originalTree);
+      await pointHeadAtTree(root, git, treeId, 'synthetic tree commit');
+
+      const changedTree = Buffer.concat([
+        Buffer.from('100755 README.md\0', 'ascii'),
+        Buffer.from(blobId, 'hex'),
+      ]);
+      const treePath = path.join(root, '.git', 'objects', treeId.slice(0, 2), treeId.slice(2));
+      await fs.rm(treePath);
+      await fs.writeFile(treePath, deflateSync(
+        Buffer.concat([Buffer.from(`tree ${changedTree.length}\0`, 'ascii'), changedTree]),
+      ));
+
+      await assert.rejects(
+        () => snapshotRepo(root, git),
+        /selected Git object identity is invalid/,
+      );
+    });
+  });
+
+  it('rejects malformed Git tree objects after verifying their object identifiers', async () => {
+    await withFixture(async root => {
+      const git = await commitFixture(root);
+      const malformedTree = Buffer.from('missing NUL and object id', 'ascii');
+      const treeId = await writeLooseObject(root, 'tree', malformedTree);
+      await pointHeadAtTree(root, git, treeId, 'malformed tree commit');
+      await assert.rejects(
+        () => snapshotRepo(root, git),
+        /selected commit tree object is malformed/,
+      );
+    });
+  });
+
+  it('rejects selected blob replacement between commit selection and object reading', async () => {
+    await withFixture(async root => {
+      await fs.writeFile(path.join(root, 'README.md'), '# Original');
+      const git = await commitFixture(root);
+      const selectedSha = (await git.revparse(['HEAD'])).trim();
+      const blobId = (await git.revparse(['HEAD:README.md'])).trim();
+      const objectPath = path.join(root, '.git', 'objects', blobId.slice(0, 2), blobId.slice(2));
+      const replacement = Buffer.from('# Replaced');
+      await assert.rejects(
+        () => snapshotRepo(root, git, {
+          afterCommitSelected: async commitSha => {
+            assert.equal(commitSha, selectedSha);
+            await fs.rm(objectPath);
+            await fs.writeFile(
+              objectPath,
+              deflateSync(Buffer.concat([
+                Buffer.from(`blob ${replacement.length}\0`, 'ascii'),
+                replacement,
+              ])),
+            );
+          },
+        }),
+        /selected Git object identity is invalid/,
+      );
     });
   });
 
@@ -266,30 +508,22 @@ describe('outbound repository safety', () => {
       await fs.writeFile(readme, '# Selected commit');
       const git = await commitFixture(root);
       const selectedSha = (await git.revparse(['HEAD'])).trim();
-      let advanced = false;
-      const movingHeadGit = {
-        revparse: (args: string[]) => git.revparse(args),
-        raw: async (args: string[]) => {
-          const output = await git.raw(args);
-          if (args.includes('log') && !advanced) {
-            advanced = true;
-            await fs.writeFile(readme, '# Later commit');
-            await git.add(['README.md']);
-            await git.raw([
-              '-c',
-              'user.name=JackHammer Test',
-              '-c',
-              'user.email=jackhammer-tests@example.invalid',
-              'commit',
-              '-m',
-              'advance fixture head',
-            ]);
-          }
-          return output;
+      const snapshot = await snapshotRepo(root, git, {
+        afterCommitSelected: async sha => {
+          assert.equal(sha, selectedSha);
+          await fs.writeFile(readme, '# Later commit');
+          await git.add(['README.md']);
+          await git.raw([
+            '-c',
+            'user.name=JackHammer Test',
+            '-c',
+            'user.email=jackhammer-tests@example.invalid',
+            'commit',
+            '-m',
+            'advance fixture head',
+          ]);
         },
-      } as unknown as SimpleGit;
-
-      const snapshot = await snapshotRepo(root, movingHeadGit);
+      });
       assert.equal(snapshot.commitSha, selectedSha);
       assert.equal(snapshot.recentChanges.split(/\r?\n/)[0], selectedSha);
       assert.equal(snapshot.files[0]?.content, '# Selected commit');
@@ -327,27 +561,46 @@ describe('outbound repository safety', () => {
     });
   });
 
-  it('rejects oversized repository text before a provider call', async () => {
+  it('omits oversized repository text and records the bounded selection reason', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
       await fs.writeFile(path.join(root, 'large.ts'), 'x'.repeat(80_001));
+      const snapshot = await snapshotFixture(root);
+      assert.deepEqual(snapshot.files.map(file => file.path), ['README.md']);
+      assert.equal(snapshot.coverage?.eligibleTextFileCount, 2);
+      assert.equal(snapshot.coverage?.omittedTextFileCount, 1);
+      assert.equal(snapshot.coverage?.omissionReasons['per-file-byte-limit'], 1);
+    });
+  });
+
+  it('stops when HEAD does not resolve to a repository source identity', async () => {
+    await withFixture(async root => {
       await assert.rejects(
-        () => snapshotFixture(root),
-        /per-file byte limit/,
+        () => snapshotRepo(root, simpleGit(root)),
+        /source identity is missing or unreadable/,
       );
     });
   });
 
-  it('stops when the repository source identity input is missing', async () => {
+  it('fails closed when the explicitly selected trusted Git executable is missing', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
-      const missingGit = {
-        revparse: async () => '',
-        raw: async () => 'baseline',
-      } as any;
+      const git = await commitFixture(root);
+      const missingExecutable = path.join(os.tmpdir(), `jackhammer-missing-git-${randomUUID()}`);
       await assert.rejects(
-        () => snapshotRepo(root, missingGit),
-        /source identity is missing or unreadable/,
+        () => snapshotRepo(root, git, { gitExecutable: missingExecutable }),
+        /trusted absolute Git executable is unavailable/,
+      );
+    });
+  });
+
+  it('bounds trusted Git command execution with a timeout', async () => {
+    await withFixture(async root => {
+      await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
+      const git = await commitFixture(root);
+      await assert.rejects(
+        () => snapshotRepo(root, git, { timeoutMs: 1 }),
+        /trusted Git command timed out/,
       );
     });
   });
@@ -636,6 +889,43 @@ describe('outbound repository safety', () => {
         assert.deepEqual(snapshot.files.map(file => file.content), ['# Committed content']);
       } finally {
         await fs.rm(outside, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it('does not execute a checkout git.exe when simple-git or the snapshot reader invokes Git', async context => {
+    if (process.platform !== 'win32') {
+      context.skip('Windows-specific executable shadowing qualification');
+      return;
+    }
+    await withFixture(async root => {
+      await fs.writeFile(path.join(root, 'README.md'), '# Trusted Git fixture');
+      const fixtureGit = await commitFixture(root);
+      const expectedSha = (await fixtureGit.revparse(['HEAD'])).trim();
+      const fakeGit = path.join(root, 'git.exe');
+      const marker = path.join(root, 'fake-git-executed.txt');
+      const preload = path.join(root, 'fake-git-preload.cjs');
+      await fs.copyFile(process.execPath, fakeGit);
+      await fs.writeFile(
+        preload,
+        `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'executed');\n`,
+      );
+
+      const previousPath = process.env.PATH;
+      const previousNodeOptions = process.env.NODE_OPTIONS;
+      try {
+        process.env.PATH = `${root}${path.delimiter}${previousPath ?? ''}`;
+        process.env.NODE_OPTIONS = `--require="${preload}"`;
+        const trustedGit = await createTrustedGit(root);
+        assert.equal((await trustedGit.revparse(['HEAD'])).trim(), expectedSha);
+        const snapshot = await snapshotRepo(root, trustedGit);
+        assert.deepEqual(snapshot.files.map(file => file.content), ['# Trusted Git fixture']);
+        await assert.rejects(() => fs.stat(marker), { code: 'ENOENT' });
+      } finally {
+        if (previousPath === undefined) delete process.env.PATH;
+        else process.env.PATH = previousPath;
+        if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
+        else process.env.NODE_OPTIONS = previousNodeOptions;
       }
     });
   });
