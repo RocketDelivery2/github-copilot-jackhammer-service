@@ -19,7 +19,7 @@ Automation is deterministic and fail-closed. If any required gate fails, no new 
 ### `auto-merge.yml`
 
 - `pull_request` on `main` for: `opened`, `synchronize`, `reopened`, `ready_for_review`, `labeled`, `unlabeled`
-- `create` for branch creation (opens a draft PR to `main` when one does not already exist)
+- `create` for branch creation (opens a draft PR to `main` when one does not already exist). Branches named `jh-agent-report-*` are excluded from that create-event job. The `approve-and-merge` gates are unchanged.
 
 ### Dependabot workflows
 
