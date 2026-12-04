@@ -126,7 +126,7 @@ The PR's own `unqualifiedAreas` and README disclose the native-code, unpatched-t
 
 ### 2.5 Secret canary and redaction [SOURCE]
 
-- The canary `sk-offline-canary-1234567890` is assembled from parts, so the literal does not sit in source.
+- The canary `[REDACTED_TEST_CANARY]` is assembled from parts, so the literal does not sit in source.
 - The test asserts the Round One evidence packet does not contain the canary and that the OpenAI response shows `[REDACTED]`.
 - The runner prints only the JSON manifest. Raw child stdout and stderr are not printed, so failed test output (which could contain fixture text) is not echoed to CI logs; only test names are, in `failedAssertionIds`. Good.
 - **Gap (non-blocking):** no check that the canary is absent from the **manifest file and runner stdout**. The canary is checked only in the packet.
