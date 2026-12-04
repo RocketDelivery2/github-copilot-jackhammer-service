@@ -15,7 +15,11 @@ import {
 } from './github.js';
 import { taskHash } from './hash.js';
 import { buildPullRequestAutomationPolicy } from './runtime-policy.js';
-import { handleLinkedPR, type LinkedPRRuntimeDependencies } from './linked-pr-runtime.js';
+import {
+  completeActiveWork as completeLinkedPRActiveWork,
+  handleLinkedPR,
+  type LinkedPRRuntimeDependencies,
+} from './linked-pr-runtime.js';
 import { loadState, saveState } from './state.js';
 import { extractCopilotGuidance, rebalanceQueue } from './brain.js';
 import type { ActiveWorkItem, CommandQueueItem, CopilotResult, QueueState } from './types.js';
@@ -57,7 +61,19 @@ const linkedPRRuntime: LinkedPRRuntimeDependencies = {
   postComment,
   approvePR,
   mergePR,
-  completeActiveWork,
+  completeActiveWork: (state, active, prNumber, headRef) => completeLinkedPRActiveWork(
+    state,
+    active,
+    prNumber,
+    headRef,
+    {
+      config: { DRY_RUN: config.DRY_RUN },
+      automation: prAutomation,
+      closeIssue,
+      deleteBranch,
+      recordResult,
+    },
+  ),
   recordResult,
 };
 
@@ -139,19 +155,6 @@ async function handleActiveWork(state: QueueState): Promise<boolean> {
   }
 
   return true; // still in progress
-}
-
-async function completeActiveWork(state: QueueState, active: ActiveWorkItem, prNumber: number, headRef: string): Promise<void> {
-  recordResult(state, active, 'merged', `PR #${prNumber} merged successfully.`);
-
-  if (!config.DRY_RUN && prAutomation.closeIssueAfterMerge) {
-    await closeIssue(active.issueNumber);
-  }
-  if (!config.DRY_RUN && prAutomation.deleteBranchAfterMerge) {
-    await deleteBranch(headRef);
-  }
-  state.activeWorkItem = undefined;
-  console.log(`Active work #${active.issueNumber} completed.`);
 }
 
 function recordResult(state: QueueState, active: ActiveWorkItem, outcome: CopilotResult['outcome'], summary: string): void {

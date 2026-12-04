@@ -3,6 +3,8 @@ import type {
   allChecksPassed,
   anyCheckFailed,
   approvePR,
+  closeIssue,
+  deleteBranch,
   getPR,
   getPRChecks,
   getPRComments,
@@ -41,6 +43,33 @@ export type LinkedPRRuntimeDependencies = {
     summary: string,
   ) => void;
 };
+
+export type ActiveWorkCompletionDependencies = {
+  config: Pick<AppConfig, 'DRY_RUN'>;
+  automation: Pick<PullRequestAutomationPolicy, 'closeIssueAfterMerge' | 'deleteBranchAfterMerge'>;
+  closeIssue: typeof closeIssue;
+  deleteBranch: typeof deleteBranch;
+  recordResult: LinkedPRRuntimeDependencies['recordResult'];
+};
+
+export async function completeActiveWork(
+  state: QueueState,
+  active: ActiveWorkItem,
+  prNumber: number,
+  headRef: string,
+  dependencies: ActiveWorkCompletionDependencies,
+): Promise<void> {
+  dependencies.recordResult(state, active, 'merged', `PR #${prNumber} merged successfully.`);
+
+  if (!dependencies.config.DRY_RUN && dependencies.automation.closeIssueAfterMerge) {
+    await dependencies.closeIssue(active.issueNumber);
+  }
+  if (!dependencies.config.DRY_RUN && dependencies.automation.deleteBranchAfterMerge) {
+    await dependencies.deleteBranch(headRef);
+  }
+  state.activeWorkItem = undefined;
+  console.log(`Active work #${active.issueNumber} completed.`);
+}
 
 export async function handleLinkedPR(
   state: QueueState,
