@@ -15,8 +15,13 @@ import {
 } from './github.js';
 import { taskHash } from './hash.js';
 import { buildPullRequestAutomationPolicy } from './runtime-policy.js';
+import {
+  completeActiveWork as completeLinkedPRActiveWork,
+  handleLinkedPR,
+  type LinkedPRRuntimeDependencies,
+} from './linked-pr-runtime.js';
 import { loadState, saveState } from './state.js';
-import { extractCopilotGuidance, rebalanceQueue, detectCopilotQuestion } from './brain.js';
+import { extractCopilotGuidance, rebalanceQueue } from './brain.js';
 import type { ActiveWorkItem, CommandQueueItem, CopilotResult, QueueState } from './types.js';
 import { applyIndustryStandardsPriority } from './standards.js';
 import {
@@ -43,6 +48,34 @@ const repoDir = path.join(workRoot, `${config.GITHUB_OWNER}-${config.GITHUB_REPO
 const statePath = path.resolve(process.cwd(), config.STATE_FILE);
 const zipPath = path.resolve(process.cwd(), '.ai', 'jackhammer-repo-main.zip');
 const prAutomation = buildPullRequestAutomationPolicy(config);
+const linkedPRRuntime: LinkedPRRuntimeDependencies = {
+  config: { DRY_RUN: config.DRY_RUN, COPILOT_ASSIGNEE: config.COPILOT_ASSIGNEE },
+  automation: prAutomation,
+  getPR,
+  getPRComments,
+  getPRReviews,
+  getPRChecks,
+  allChecksPassed,
+  anyCheckFailed,
+  createContinuationComment,
+  postComment,
+  approvePR,
+  mergePR,
+  completeActiveWork: (state, active, prNumber, headRef) => completeLinkedPRActiveWork(
+    state,
+    active,
+    prNumber,
+    headRef,
+    {
+      config: { DRY_RUN: config.DRY_RUN },
+      automation: prAutomation,
+      closeIssue,
+      deleteBranch,
+      recordResult,
+    },
+  ),
+  recordResult,
+};
 
 function sleep(ms: number) { return new Promise(resolve => setTimeout(resolve, ms)); }
 
@@ -104,7 +137,7 @@ async function handleActiveWork(state: QueueState): Promise<boolean> {
 
   // If we have a linked PR, handle the PR lifecycle.
   if (active.linkedPRNumber) {
-    const handled = await handleLinkedPR(state, active);
+    const handled = await handleLinkedPR(state, active, linkedPRRuntime);
     return handled;
   }
 
@@ -122,104 +155,6 @@ async function handleActiveWork(state: QueueState): Promise<boolean> {
   }
 
   return true; // still in progress
-}
-
-async function handleLinkedPR(state: QueueState, active: ActiveWorkItem): Promise<boolean> {
-  const prNumber = active.linkedPRNumber!;
-  let pr;
-  try {
-    pr = await getPR(prNumber);
-  } catch {
-    console.log(`PR #${prNumber} not found; clearing linked PR reference.`);
-    active.linkedPRNumber = undefined;
-    active.linkedPRUrl = undefined;
-    return true;
-  }
-
-  if (pr.merged) {
-    console.log(`PR #${prNumber} already merged; completing active work.`);
-    await completeActiveWork(state, active, prNumber, pr.headRef);
-    return false;
-  }
-
-  if (pr.state === 'closed') {
-    console.log(`PR #${prNumber} closed without merge; clearing active work.`);
-    recordResult(state, active, 'error', 'PR was closed without merging.');
-    state.activeWorkItem = undefined;
-    return false;
-  }
-
-  // Read PR context for decision-making.
-  const [prComments, reviews, checks] = await Promise.all([
-    getPRComments(prNumber),
-    getPRReviews(prNumber),
-    getPRChecks(prNumber),
-  ]);
-
-  const prText = [pr.body, ...prComments, ...reviews.map(r => r.body)].join('\n\n');
-  const prGuidance = extractCopilotGuidance(prText);
-
-  const hasCopilotQuestion = prGuidance.hasCopilotQuestion || detectCopilotQuestion(prText);
-  const checksFailed = anyCheckFailed(checks);
-  const checksOk = allChecksPassed(checks);
-
-  if (hasCopilotQuestion || prGuidance.blockers.length > 0) {
-    console.log(`Copilot question or blockers detected on PR #${prNumber}; posting continuation.`);
-    const prContext = `PR #${prNumber}: ${pr.title}\n${pr.body.slice(0, 2000)}`;
-    if (!config.DRY_RUN) {
-      const comment = await createContinuationComment(active, state.extractedCopilotGuidance ?? null, state.recentCopilotResults, prContext);
-      await postComment(prNumber, comment);
-    } else {
-      console.log('[DRY RUN] Would post PR continuation comment.');
-    }
-    recordResult(state, active, 'question', 'Copilot question detected on PR; continuation posted.');
-    return true;
-  }
-
-  if (checksFailed) {
-    console.log(`Checks failed on PR #${prNumber}; notifying Copilot.`);
-    const failedNames = checks.filter(c => c.conclusion === 'failure' || c.conclusion === 'error').map(c => c.name);
-    if (!config.DRY_RUN) {
-      await postComment(prNumber, `@${config.COPILOT_ASSIGNEE || 'copilot'} The following checks have failed: ${failedNames.join(', ')}. Please fix them and push an update.`);
-    } else {
-      console.log('[DRY RUN] Would post check failure comment.');
-    }
-    recordResult(state, active, 'error', `Checks failed: ${failedNames.join(', ')}`);
-    return true;
-  }
-
-  if (!checksOk) {
-    console.log(`PR #${prNumber} checks still pending; waiting...`);
-    return true;
-  }
-
-  // Checks pass - maybe approve and/or merge.
-  const alreadyApproved = reviews.some(r => r.state === 'APPROVED');
-  if (prAutomation.autoApprove && !alreadyApproved) {
-    await approvePR(prNumber);
-  }
-
-  if (prAutomation.autoMerge && pr.mergeable !== false) {
-    await mergePR(prNumber, prAutomation.mergeMethod);
-    await completeActiveWork(state, active, prNumber, pr.headRef);
-    return false;
-  }
-
-  console.log(`PR #${prNumber}: checks pass, awaiting manual merge (FULL_AUTOPILOT/AUTO_MERGE_PR not enabled).`);
-  return true;
-}
-
-async function completeActiveWork(state: QueueState, active: ActiveWorkItem, prNumber: number, headRef: string): Promise<void> {
-  recordResult(state, active, 'merged', `PR #${prNumber} merged successfully.`);
-
-  if (prAutomation.closeIssueAfterMerge) {
-    await closeIssue(active.issueNumber);
-  }
-  if (prAutomation.deleteBranchAfterMerge) {
-    await deleteBranch(headRef);
-  }
-  state.activeWorkItem = undefined;
-  console.log(`Active work #${active.issueNumber} completed.`);
 }
 
 function recordResult(state: QueueState, active: ActiveWorkItem, outcome: CopilotResult['outcome'], summary: string): void {

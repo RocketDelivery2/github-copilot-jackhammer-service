@@ -277,21 +277,37 @@ export async function approvePR(prNumber: number): Promise<void> {
   console.log(`Approved PR #${prNumber}`);
 }
 
+/**
+ * Outcome reported by the GitHub merge endpoint. Only `merged === true`
+ * confirms a merge; every other value must be treated as not merged.
+ */
+export type MergeResult = {
+  merged: boolean;
+  sha: string | null;
+};
+
 export async function mergePR(
   prNumber: number,
   mergeMethod: AppConfig['MERGE_METHOD'],
-): Promise<void> {
+): Promise<MergeResult> {
   if (config.DRY_RUN) {
     console.log(`[DRY RUN] Would merge PR #${prNumber} with ${mergeMethod}`);
-    return;
+    return { merged: false, sha: null };
   }
-  await octokit.pulls.merge({
+  const res = await octokit.pulls.merge({
     owner: config.GITHUB_OWNER,
     repo: config.GITHUB_REPO,
     pull_number: prNumber,
     merge_method: mergeMethod,
   });
-  console.log(`Merged PR #${prNumber} with ${mergeMethod}`);
+  const merged = res.data.merged === true;
+  const sha = typeof res.data.sha === 'string' ? res.data.sha : null;
+  if (merged) {
+    console.log(`Merged PR #${prNumber} with ${mergeMethod}`);
+  } else {
+    console.log(`Merge of PR #${prNumber} was not confirmed by GitHub (merged !== true).`);
+  }
+  return { merged, sha };
 }
 
 export async function closeIssue(issueNumber: number): Promise<void> {
