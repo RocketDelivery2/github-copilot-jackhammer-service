@@ -19,16 +19,16 @@ Automation is deterministic and fail-closed. If any required gate fails, no new 
 ### `auto-merge.yml`
 
 - `pull_request` on `main` for: `opened`, `synchronize`, `reopened`, `ready_for_review`, `labeled`, `unlabeled`
-- `create` for branch creation (opens a draft PR to `main` when one does not already exist). Branches named `jh-agent-report-*` are excluded from draft creation.
+- `create` for branch creation (opens a draft PR to `main` when one does not already exist). Branches named `jh-agent-report-*` are excluded from draft creation. GitHub Actions compares that ref and evaluates `startsWith` without regard to case, so `MAIN` and `JH-agent-report-*` are excluded too.
 
-The `approve-and-merge` job also unconditionally blocks `jh-agent-report-*` head branches before approval or auto-merge decisions. This applies regardless of draft/readiness state or labels. The report-branch rule is independent of the ordinary eligibility gates; non-report branches continue through those gates unchanged.
+The `approve-and-merge` job also unconditionally blocks `jh-agent-report-*` head branches, compared without regard to case, before approval or auto-merge decisions. This applies regardless of draft/readiness state or labels. The report-branch rule is independent of the ordinary eligibility gates; non-report branches continue through those gates unchanged.
 
 ### `safe-automerge.yml`
 
 - `pull_request_target` on `main` for: `opened`, `synchronize`, `reopened`, `ready_for_review`, `labeled`, `unlabeled`
 - `workflow_dispatch` with a required `pr_number` input
 
-For both triggers, the workflow resolves the PR number and fetches that PR's metadata before evaluating the head branch. A `jh-agent-report-*` head unconditionally blocks auto-merge arming, independent of labels or readiness. The workflow suppresses its automatic blocked-PR comment for these report branches as well.
+For both triggers, the workflow resolves the PR number and fetches that PR's metadata before evaluating the head branch. A `jh-agent-report-*` head, compared without regard to case, unconditionally blocks auto-merge arming, independent of labels or readiness. The workflow suppresses its automatic blocked-PR comment for these report branches as well.
 
 **Default-branch activation:** GitHub runs a `pull_request_target` workflow file from the base repository's default branch, not from the pull request's head. Therefore a passing test or CI run on PR #317 does not activate the revised `safe-automerge.yml`; that version must first reach `main`. See [GitHub's `pull_request_target` security guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
 

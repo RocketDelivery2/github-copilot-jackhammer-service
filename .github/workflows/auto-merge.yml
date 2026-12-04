@@ -20,6 +20,7 @@ jobs:
     # When a new branch is pushed, open a DRAFT PR targeting main.
     # Draft prevents auto-merge from arming until a human marks it ready.
     # Keep this expression aligned with shouldOpenDraftPullRequest in src/open-draft-pr-policy.ts.
+    # Actions compares ref names and evaluates startsWith without regard to case.
     # Report refs stay available to the monitor and do not get an automatic draft.
     if: >-
       github.event_name == 'create' &&
@@ -98,7 +99,7 @@ jobs:
           HEAD_REF="$(echo "$PR_JSON" | jq -r '.headRefName')"
           PR_AUTHOR="$(echo "$PR_JSON" | jq -r '.author.login')"
 
-          case "$HEAD_REF" in
+          case "${HEAD_REF,,}" in
             jh-agent-report-*)
               GATE_PASS=false
               append_gate "Gate 0: agent report branch" "BLOCKED" "agent report branches are excluded from automatic approval and merge"

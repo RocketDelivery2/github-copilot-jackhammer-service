@@ -27,6 +27,34 @@ describe('draft pull request branch policy', () => {
     }), false);
   });
 
+  it('matches the workflow by ignoring ref case for main and report branches', () => {
+    assert.equal(shouldOpenDraftPullRequest({
+      eventName: 'create',
+      refType: 'branch',
+      refName: 'MAIN',
+    }), false);
+    assert.equal(shouldOpenDraftPullRequest({
+      eventName: 'create',
+      refType: 'branch',
+      refName: 'Main',
+    }), false);
+    assert.equal(shouldOpenDraftPullRequest({
+      eventName: 'create',
+      refType: 'branch',
+      refName: 'JH-agent-report-grok',
+    }), false);
+    assert.equal(shouldOpenDraftPullRequest({
+      eventName: 'create',
+      refType: 'branch',
+      refName: 'JH-Agent-Report-codex',
+    }), false);
+    assert.equal(shouldOpenDraftPullRequest({
+      eventName: 'create',
+      refType: 'branch',
+      refName: 'Cursor/ordinary-work',
+    }), true);
+  });
+
   it('does not open a draft for main, tags, or pull request events', () => {
     assert.equal(shouldOpenDraftPullRequest({
       eventName: 'create',
@@ -69,6 +97,7 @@ describe('draft pull request branch policy', () => {
     assert.ok(reportBranchGate < approvalDecision);
     assert.ok(reportBranchGate < mergeDecision);
     assert.doesNotMatch(mergeJob, /GATE_PASS\s*=\s*true/, 'report-branch denial cannot be reset later');
+    assert.match(mergeJob, /case "\$\{HEAD_REF,,\}" in/);
     assert.match(mergeJob, /GATE_PASS=false[\s\S]*agent report branches are excluded from automatic approval and merge/);
   });
 
@@ -88,6 +117,7 @@ describe('draft pull request branch policy', () => {
     assert.match(workflow, /PR_NUMBER_INPUT[\s\S]*echo "pr_number=\$PR_NUMBER_INPUT"/);
     assert.equal((gateStep.match(/GATE_PASS=true/g) ?? []).length, 1, 'report-branch denial cannot be reset later');
     assert.doesNotMatch(reportGateBlock, /isDraft|labels|workflow_dispatch/i);
+    assert.match(gateStep, /case "\$\{PR_HEAD_REF,,\}" in/);
     assert.match(gateStep, /GATE_PASS=false[\s\S]*automatic approval and merge are disabled for report branches/);
     assert.ok(autoMergeMutation > workflow.indexOf('steps.gates.outputs.gate_pass == \'true\''));
     assert.match(workflow, /if: steps\.gates\.outputs\.gate_pass == 'false' && steps\.gates\.outputs\.report_branch != 'true'/);

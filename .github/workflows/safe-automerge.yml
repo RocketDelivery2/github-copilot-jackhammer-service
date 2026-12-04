@@ -65,7 +65,7 @@ jobs:
           echo "PR #$PR_NUMBER: author=$PR_AUTHOR, draft=$PR_DRAFT, state=$PR_STATE, review=$REVIEW_DECISION"
 
           # Agent reports are never eligible for automatic PR mutations, regardless of labels or readiness.
-          case "$PR_HEAD_REF" in
+          case "${PR_HEAD_REF,,}" in
             jh-agent-report-*)
               REPORT_BRANCH=true
               GATE_PASS=false
