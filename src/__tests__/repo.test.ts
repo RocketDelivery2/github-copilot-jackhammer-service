@@ -1016,7 +1016,7 @@ describe('outbound repository safety', () => {
         { executable: 'git', reason: /absolute path/ },
         {
           executable: path.join(root, 'untrusted-git.exe'),
-          reason: /trusted Git executable must be outside the repository/,
+          reason: /trusted Git executable must be (?:an absolute path )?outside the repository/,
         },
       ];
 
