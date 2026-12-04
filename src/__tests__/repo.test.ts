@@ -376,6 +376,64 @@ describe('outbound repository safety', () => {
     assert.equal(sha256ContinuationCalls, 1);
   });
 
+  it('fails closed on Git SHA-1 identity and report errors before downstream work', async () => {
+    const version = 'git version 2.56.1.windows.1';
+    const identity = {
+      name: 'git.exe',
+      sizeBytes: 44_872,
+      sha256: 'a'.repeat(64),
+    };
+    const report = `${version}\nSHA-1: SHA1_DC`;
+    const scenarios = [
+      {
+        identifyExecutable: async () => {
+          throw new Error('simulated executable identity failure');
+        },
+        getBuildOptions: async () => report,
+        expectedBuildOptionsCalls: 0,
+        reason: /simulated executable identity failure/,
+      },
+      {
+        identifyExecutable: async () => ({ ...identity, sha256: 'invalid' }),
+        getBuildOptions: async () => report,
+        expectedBuildOptionsCalls: 0,
+        reason: /trusted Git executable identity is unavailable/,
+      },
+      {
+        identifyExecutable: async () => identity,
+        getBuildOptions: async () => {
+          throw new Error('simulated build-options failure');
+        },
+        expectedBuildOptionsCalls: 1,
+        reason: /Git SHA-1 backend self-report is unavailable/,
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      const downstream = { providerCalls: 0, githubMutations: 0 };
+      let buildOptionsCalls = 0;
+      await assert.rejects(
+        () => runAfterGitSha1BackendQualification(
+          'sha1',
+          () => verifyGitSha1Backend(version, {
+            identifyExecutable: scenario.identifyExecutable,
+            getBuildOptions: async () => {
+              buildOptionsCalls += 1;
+              return scenario.getBuildOptions();
+            },
+          }),
+          async () => {
+            downstream.providerCalls += 1;
+            downstream.githubMutations += 1;
+          },
+        ),
+        scenario.reason,
+      );
+      assert.equal(buildOptionsCalls, scenario.expectedBuildOptionsCalls);
+      assert.deepEqual(downstream, { providerCalls: 0, githubMutations: 0 });
+    }
+  });
+
   it('uses Git-native hash-object to validate selected SHA-1 objects', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, 'README.md'), '# Native SHA-1 validation');
