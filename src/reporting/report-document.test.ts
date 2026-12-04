@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  decodeReportUtf8,
+  historyReportPath,
+  parseAgentReport,
+  redactUntrustedText,
+  renderAgentReport,
+  ReportDocumentError,
+  type AgentReportFields,
+} from './report-document.js';
+
+const SHA = 'cb97f9330c4a370630460a6191822fdadb14bc58';
+
+function fields(overrides: Partial<AgentReportFields> = {}): AgentReportFields {
+  return {
+    AGENT: 'grok',
+    TASK_ID: 'JH-R018-GROK-AGENT-REPORTING',
+    UTC: '2026-12-04T06:21:00Z',
+    REPOSITORY: 'RocketDelivery2/github-copilot-jackhammer-service',
+    OBSERVED_MAIN_SHA: SHA,
+    SOURCE_REFS: 'issue 297',
+    WORK_COMPLETED: 'Designed the report publisher.',
+    TESTS: 'Offline git tests.',
+    CI: 'Not published yet.',
+    CODE_CHANGES: 'Reporting utility only.',
+    GITHUB_MUTATIONS: 'None yet.',
+    VERDICT: 'DESIGN_SOUND',
+    BLOCKERS: 'None for Q1.',
+    UNKNOWNS: 'Host count.',
+    NEXT_ACTION: 'Review the draft PR.',
+    EVIDENCE_LINKS: 'https://github.com/RocketDelivery2/github-copilot-jackhammer-service/issues/297',
+    ...overrides,
+  };
+}
+
+test('renders and parses a sanitized report', () => {
+  const document = renderAgentReport(fields());
+  const parsed = parseAgentReport(document, 'grok');
+  assert.equal(parsed.AGENT, 'grok');
+  assert.equal(parsed.OBSERVED_MAIN_SHA, SHA);
+});
+
+test('rejects another agent and unsafe task ids', () => {
+  assert.throws(() => renderAgentReport(fields({ AGENT: 'unknown' })), ReportDocumentError);
+  assert.throws(() => historyReportPath('grok', '20261204T062100Z', '../claude'), ReportDocumentError);
+  assert.throws(() => historyReportPath('grok', '20261204T062100Z', 'a/b'), ReportDocumentError);
+});
+
+test('rejects credentials and home paths without echoing them', () => {
+  const secret = 'ghp_exampletokenvalue';
+  assert.throws(() => parseAgentReport(renderUnsafe(secret), 'grok'), (error: unknown) => {
+    assert.ok(error instanceof ReportDocumentError);
+    assert.equal(error.code, 'SANITIZATION_REJECTED');
+    assert.equal(error.message.includes(secret), false);
+    return true;
+  });
+  assert.throws(() => parseAgentReport(renderUnsafe('see /home/alice/notes'), 'grok'), ReportDocumentError);
+});
+
+test('rejects invalid UTF-8 and redacts remote userinfo', () => {
+  assert.throws(() => decodeReportUtf8(Uint8Array.from([0xff, 0xfe, 0xfd])), ReportDocumentError);
+  const redacted = redactUntrustedText('https://x-access-token:supersecret@github.com/a/b.git');
+  assert.equal(redacted.includes('supersecret'), false);
+});
+
+function renderUnsafe(value: string): string {
+  return renderAgentReport(fields()).replace('issue 297', value);
+}

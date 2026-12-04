@@ -3,6 +3,9 @@ name: test-and-build
 on:
   pull_request:
   push:
+    # Report branches carry handoff notes only. pull_request checks are unchanged.
+    branches-ignore:
+      - 'jh-agent-report-*'
   workflow_dispatch:
 
 concurrency:
