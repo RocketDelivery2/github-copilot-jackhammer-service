@@ -5,7 +5,6 @@ import http2 from 'node:http2';
 import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
-import workerThreads from 'node:worker_threads';
 import { syncBuiltinESMExports } from 'node:module';
 
 const guardSymbol = Symbol.for('jackhammer.offline-qa.network-guard');
@@ -186,22 +185,6 @@ for (const method of dnsQueryMethods) {
   }
 }
 replaceFunction(globalThis, 'WebSocket', 'WebSocket');
-
-const workerDescriptor = Object.getOwnPropertyDescriptor(workerThreads, 'Worker');
-if (workerDescriptor && typeof workerDescriptor.value === 'function') {
-  class OfflineQaWorker {
-    constructor() {
-      const error = new Error('Worker threads are disabled during offline QA.');
-      error.code = 'ERR_OFFLINE_QA_WORKER_THREADS_BLOCKED';
-      throw error;
-    }
-  }
-
-  Object.defineProperty(workerThreads, 'Worker', {
-    ...workerDescriptor,
-    value: OfflineQaWorker,
-  });
-}
 
 syncBuiltinESMExports();
 

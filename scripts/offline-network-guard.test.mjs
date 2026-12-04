@@ -7,7 +7,6 @@ import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import { test } from 'node:test';
-import { Worker } from 'node:worker_threads';
 import { isBlockedNetworkFunction, probeNetworkGuard } from './offline-network-guard.mjs';
 
 const dnsQueryMethods = [
@@ -91,19 +90,6 @@ test('offline QA rejects external, loopback, and inherited-descriptor socket req
     throw error;
   } finally {
     socket.destroy();
-  }
-});
-
-test('offline QA denies Worker thread creation instead of allowing an unguarded isolate', () => {
-  try {
-    assert.throws(
-      () => new Worker('require("node:worker_threads").parentPort.postMessage("started")', { eval: true }),
-      (error) => error?.code === 'ERR_OFFLINE_QA_WORKER_THREADS_BLOCKED',
-    );
-    process.stderr.write('OFFLINE_QA_SCENARIO_RESULT:worker-thread-creation-blocked:passed\n');
-  } catch (error) {
-    process.stderr.write('OFFLINE_QA_SCENARIO_RESULT:worker-thread-creation-blocked:failed\n');
-    throw error;
   }
 });
 

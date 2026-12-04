@@ -114,12 +114,12 @@ CI runs the same lane on `ubuntu-latest` and `windows-latest` with read-only
 repository permissions. Dependency installation and CI bootstrap require
 network access before tests start. During QA, instrumented Node fetch,
 HTTP(S)/HTTP2, DNS module and resolver instance methods (including promise
-resolvers), TCP/TLS and UDP entry points are blocked. Worker thread creation is
-disabled in the QA process because an independent isolate is outside the
-instrumented boundary. Local IPC is permitted. The guard does not cover direct
-`process.binding()` calls, native addons, or arbitrary native child processes;
-it is not an OS-level network sandbox and does not qualify production
-provider/GitHub integration or arbitrary native/unpatched transports.
+resolvers), TCP/TLS and UDP entry points are blocked in the test process. Local
+IPC is permitted. Worker threads, child processes started with a custom
+environment, direct `process.binding()` calls, native addons, and native
+transports are outside this instrumented boundary. It is not an OS-level
+network sandbox and does not qualify production provider/GitHub integration or
+arbitrary unpatched transports.
 
 ## Environment variables
 

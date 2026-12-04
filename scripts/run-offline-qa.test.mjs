@@ -191,7 +191,6 @@ function validRunInput() {
       'OFFLINE_QA_EXPECTED_NETWORK_ATTEMPT:fetch:123:1',
       'OFFLINE_QA_NETWORK_ATTEMPT:fetch:123:1',
       'OFFLINE_QA_SCENARIO_RESULT:network-negative-probes:passed',
-      'OFFLINE_QA_SCENARIO_RESULT:worker-thread-creation-blocked:passed',
     ].join('\n'),
   };
   const scenarioOutcomes = Object.fromEntries([

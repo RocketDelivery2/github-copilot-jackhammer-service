@@ -22,7 +22,6 @@ const FIXTURE_SCENARIO_IDS = [
 const REQUIRED_SCENARIO_IDS = [
   ...FIXTURE_SCENARIO_IDS,
   'network-negative-probes',
-  'worker-thread-creation-blocked',
 ];
 const TEST_FILES = [
   'src/qa/offline-acceptance.test.ts',
@@ -213,7 +212,7 @@ export function buildReport({
     unqualifiedAreas: [
       'Production provider integration and credentials are not exercised.',
       'Production GitHub reads, writes, and issue automation are not exercised.',
-      'The guard instruments documented Node APIs and blocks Worker thread creation; direct process.binding(), native addons, and arbitrary native child processes are excluded. It is not an OS-level sandbox.',
+      'The guard instruments documented Node APIs in the test process; Worker threads, child processes launched with a custom environment, direct process.binding(), native addons, and native transports are not constrained. It is not an OS-level sandbox.',
       'GitHub Actions checkout, Node setup, and npm ci use normal runner network access before the offline test process starts.',
     ],
   };
