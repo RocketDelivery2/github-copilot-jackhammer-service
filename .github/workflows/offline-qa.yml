@@ -1,0 +1,46 @@
+name: offline-qa
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-qa:
+    name: offline-qa (${{ matrix.os }})
+    permissions:
+      contents: read
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install locked dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: npm ci
+
+      - name: Install locked dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: npm.cmd ci
+
+      - name: Run offline QA (Linux)
+        if: runner.os == 'Linux'
+        run: npm run qa:offline
+
+      - name: Run offline QA (Windows)
+        if: runner.os == 'Windows'
+        run: npm.cmd run qa:offline

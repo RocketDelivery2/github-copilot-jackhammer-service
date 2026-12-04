@@ -90,6 +90,17 @@ See [`docs/NEXT_STEPS.md`](./docs/NEXT_STEPS.md) for the full ordered workflow:
 
 ---
 
+## Offline QA
+
+Run `npm run qa:offline` for the deterministic offline acceptance suite. It uses
+injected fake providers and mock automation ports, strips provider credentials
+from the test process, and blocks instrumented Node network entry points while
+permitting local IPC used by the test runner. Intentional denial probes and
+unexpected attempts are reported separately. A sanitized JSON summary is
+written outside the repository to the operating system's temporary directory
+and its path is printed after the run. This qualifies mock/local behavior only;
+it does not qualify production provider or GitHub integration.
+
 ## Environment variables
 
 See [`.env.example`](./.env.example) for the full reference.
