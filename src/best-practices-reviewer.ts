@@ -1,9 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-
-const execFileAsync = promisify(execFile);
+import { runTrustedGitCommand, TrustedGitCommandError } from './repo.js';
 
 export type ReviewerSeverity = 'blocking' | 'warning' | 'info';
 export type ReviewerConfidence = 'high' | 'medium';
@@ -433,10 +430,11 @@ async function inferBaseBranch(rootDir: string, currentBranch: string): Promise<
 
 async function gitOutput(rootDir: string, args: string[]): Promise<string> {
   try {
-    const { stdout } = await execFileAsync('git', ['--no-pager', ...args], { cwd: rootDir });
-    return stdout.trim();
-  } catch {
-    return '';
+    const output = await runTrustedGitCommand(rootDir, args, 64_000, 10_000);
+    return output.toString('utf8').trim();
+  } catch (error) {
+    if (error instanceof TrustedGitCommandError && [1, 128].includes(error.code)) return '';
+    throw error;
   }
 }
 

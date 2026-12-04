@@ -4,6 +4,21 @@ export type RepoFile = {
   content: string;
 };
 
+export type RepoSnapshotOmissionReason =
+  | 'empty-file'
+  | 'per-file-byte-limit'
+  | 'file-count-limit'
+  | 'aggregate-byte-limit'
+  | 'sensitive-content'
+  | 'unsupported-content';
+
+export type RepoSnapshotCoverage = {
+  eligibleTextFileCount: number;
+  selectedTextFileCount: number;
+  omittedTextFileCount: number;
+  omissionReasons: Partial<Record<RepoSnapshotOmissionReason, number>>;
+};
+
 export type RepoSnapshot = {
   owner: string;
   repo: string;
@@ -14,7 +29,7 @@ export type RepoSnapshot = {
   files: RepoFile[];
   recentChanges: string;
   packageHints: string[];
-  zipPath?: string;
+  coverage?: RepoSnapshotCoverage;
 };
 
 export type AiTask = {
