@@ -1,4 +1,5 @@
 ﻿import 'dotenv/config';
+import path from 'node:path';
 import { z } from 'zod';
 import { DEFAULT_DISCUSSION_HASHTAGS_CSV } from './discussion-hashtags.js';
 
@@ -14,7 +15,14 @@ const ConfigSchema = z.object({
   GITHUB_TOKEN: z.string().min(1),
   GITHUB_OWNER: z.string().default('RocketDelivery2'),
   GITHUB_REPO: z.string().default('github-copilot-jackhammer-service'),
-  REPO_URL: z.string().url().default('https://github.com/RocketDelivery2/github-copilot-jackhammer-service.git'),
+  REPO_URL: z.string().url()
+    .refine(value => {
+      const url = new URL(value);
+      return url.protocol === 'https:' && url.username.length === 0 && url.password.length === 0;
+    }, 'REPO_URL must use HTTPS without embedded credentials')
+    .default('https://github.com/RocketDelivery2/github-copilot-jackhammer-service.git'),
+  GIT_EXECUTABLE_PATH: z.string().min(1)
+    .refine(value => path.isAbsolute(value), 'GIT_EXECUTABLE_PATH must be an absolute path'),
   BASE_BRANCH: z.string().default('main'),
   WORK_BRANCH: z.string().default('ai/jackhammer-queue'),
   OPENAI_MODEL: z.string().default('gpt-5.5'),

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 import fs, { type FileHandle } from 'node:fs/promises';
@@ -9,9 +9,15 @@ import { promisify } from 'node:util';
 import { deflateSync } from 'node:zlib';
 import { simpleGit, type SimpleGit } from 'simple-git';
 import {
+  assertGitReaderVersion,
+  createGitChildEnvironment,
   createTrustedGit,
+  resolveTrustedGitExecutable,
+  runTrustedGitCommand,
   snapshotRepo,
+  terminateProcessTree,
   verifyCommitBlobContent,
+  verifyGitObjectContentWithGit,
   verifyGitObjectContent,
 } from '../repo.js';
 import type { RepoSnapshot } from '../types.js';
@@ -22,6 +28,39 @@ import {
   derivePackageHints,
   readBoundedRepositoryFile,
 } from '../outbound-content.js';
+
+async function resolveTestGitExecutable(): Promise<string> {
+  const root = await fs.realpath(process.cwd());
+  const configured = process.env.GIT_EXECUTABLE_PATH;
+  const candidates = configured
+    ? [configured]
+    : (process.env.PATH ?? '')
+      .split(path.delimiter)
+      .filter(Boolean)
+      .map(directory => path.join(path.resolve(directory), process.platform === 'win32' ? 'git.exe' : 'git'));
+  for (const candidate of candidates) {
+    if (!path.isAbsolute(candidate)) continue;
+    try {
+      const resolved = await fs.realpath(candidate);
+      const relative = path.relative(root, resolved);
+      if (relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`))) {
+        continue;
+      }
+      const stat = await fs.stat(resolved);
+      if (stat.isFile() && (process.platform === 'win32' || (stat.mode & 0o111) !== 0)) return resolved;
+    } catch (error) {
+      if (configured || typeof error !== 'object' || error === null || !('code' in error)
+        || !['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(String(error.code))) {
+        throw error;
+      }
+    }
+  }
+  throw new Error('Tests require GIT_EXECUTABLE_PATH to name an absolute Git executable outside the worktree');
+}
+
+process.env.GIT_EXECUTABLE_PATH = await resolveTestGitExecutable();
+process.env.OPENAI_API_KEY = 'test-only-openai-key';
+process.env.GITHUB_TOKEN = 'test-only-github-token';
 
 describe('outbound repository safety', () => {
   const execFileAsync = promisify(execFile);
@@ -169,6 +208,94 @@ describe('outbound repository safety', () => {
     );
   });
 
+  it('requires a supported Git version for object format detection', () => {
+    assert.throws(() => assertGitReaderVersion('git version 2.28.9'), /Git >= 2\.29\.0/);
+    assert.throws(() => assertGitReaderVersion('unknown Git build'), /version is unrecognized/);
+    assert.doesNotThrow(() => assertGitReaderVersion('git version 2.29.0'));
+    assert.doesNotThrow(() => assertGitReaderVersion('git version 2.56.1.windows.1'));
+    assert.doesNotThrow(() => assertGitReaderVersion('git version 2.39.3 (Apple Git-146)'));
+  });
+
+  it('uses Git-native hash-object to validate selected SHA-1 objects', async () => {
+    await withFixture(async root => {
+      await fs.writeFile(path.join(root, 'README.md'), '# Native SHA-1 validation');
+      const git = await commitFixture(root);
+      const blobId = (await git.revparse(['HEAD:README.md'])).trim();
+      const executable = await resolveTestGitExecutable();
+      const content = Buffer.from('# Native SHA-1 validation');
+
+      await verifyGitObjectContentWithGit(root, executable, blobId, 'blob', content, 'sha1', 30_000);
+
+      const replacement = Buffer.from('# Corrupt object');
+      await assert.rejects(
+        () => verifyGitObjectContentWithGit(root, executable, blobId, 'blob', replacement, 'sha1', 30_000),
+        /Git-native object identity is invalid/,
+      );
+    });
+  });
+
+  it('snapshots the actual JackHammer repository through the Git object reader', async () => {
+    const temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'jackhammer-real-repo-'));
+    const cloneRoot = path.join(temporaryRoot, 'repository');
+    try {
+      await simpleGit(os.tmpdir()).clone(process.cwd(), cloneRoot, ['--local', '--no-hardlinks', '--no-checkout']);
+      const snapshot = await snapshotRepo(cloneRoot, await createTrustedGit(cloneRoot));
+      assert.equal(snapshot.commitSha.length === 40 || snapshot.commitSha.length === 64, true);
+      assert.ok(snapshot.files.length > 0);
+      assert.equal(snapshot.coverage?.selectedTextFileCount, snapshot.files.length);
+      assert.ok(snapshot.coverage?.eligibleTextFileCount >= snapshot.files.length);
+    } finally {
+      await fs.rm(temporaryRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('fails closed when aggregate native object verification exceeds its count budget', async () => {
+    await withFixture(async root => {
+      for (let index = 0; index < 260; index += 1) {
+        const directory = path.join(root, `tree-${String(index).padStart(3, '0')}`);
+        await fs.mkdir(directory);
+        await fs.writeFile(path.join(directory, 'README.md'), '# bounded fixture');
+      }
+
+      const git = await commitFixture(root);
+      await assert.rejects(
+        () => snapshotRepo(root, git),
+        /native Git object verification count limit exceeded/,
+      );
+    });
+  });
+
+  it('does not pass unrelated environment values to Git child processes', async () => {
+    const keys = ['OPENAI_API_KEY', 'GITHUB_TOKEN', 'NODE_OPTIONS', 'SSH_ASKPASS', 'UNRELATED_TEST_VALUE'];
+    const previousValues = new Map(keys.map(key => [key, process.env[key]]));
+    try {
+      for (const key of keys) process.env[key] = `test-only-${key}`;
+      const env = createGitChildEnvironment();
+      const script = `process.stdout.write(JSON.stringify(${JSON.stringify(keys)}.filter(key => process.env[key] !== undefined)))`;
+      const { stdout } = await execFileAsync(process.execPath, ['-e', script], {
+        encoding: 'utf8',
+        env,
+      });
+      assert.deepEqual(JSON.parse(stdout), []);
+      assert.equal(env.GIT_TERMINAL_PROMPT, '0');
+      assert.equal(env.PATH, undefined);
+    } finally {
+      for (const [key, value] of previousValues) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  it('rejects relative Git executable configuration instead of searching PATH', async () => {
+    await withFixture(async root => {
+      await assert.rejects(
+        () => resolveTrustedGitExecutable(root, 'git'),
+        /absolute path/,
+      );
+    });
+  });
+
   it('reads a real SHA-256 Git object chain when the installed Git supports it', async context => {
     const previousKey = process.env.OPENAI_API_KEY;
     const previousGithub = process.env.GITHUB_TOKEN;
@@ -248,7 +375,16 @@ describe('outbound repository safety', () => {
       await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
       await fs.writeFile(path.join(root, 'unexpected.bin'), Buffer.from([0, 1, 2, 3]));
       const git = await commitFixture(root);
-      await removeLooseObject(root, git, 'unexpected.bin');
+      const objectId = (await git.revparse(['HEAD:unexpected.bin'])).trim();
+      const objectPath = path.join(root, '.git', 'objects', objectId.slice(0, 2), objectId.slice(2));
+      await fs.rm(objectPath);
+      await fs.writeFile(
+        objectPath,
+        deflateSync(Buffer.concat([
+          Buffer.from('blob 4\0', 'ascii'),
+          Buffer.from([4, 5, 6, 7]),
+        ])),
+      );
       const snapshot = await snapshotRepo(root, git);
       assert.equal(snapshot.files.some(file => file.path === 'unexpected.bin'), false);
     });
@@ -264,7 +400,16 @@ describe('outbound repository safety', () => {
         await unknownFile.close();
       }
       const git = await commitFixture(root);
-      await removeLooseObject(root, git, 'large.opaque');
+      const objectId = (await git.revparse(['HEAD:large.opaque'])).trim();
+      const objectPath = path.join(root, '.git', 'objects', objectId.slice(0, 2), objectId.slice(2));
+      await fs.rm(objectPath);
+      await fs.writeFile(
+        objectPath,
+        deflateSync(Buffer.concat([
+          Buffer.from(`blob ${16 * 1024 * 1024}\0`, 'ascii'),
+          Buffer.alloc(16 * 1024 * 1024, 1),
+        ])),
+      );
       const snapshot = await snapshotRepo(root, git);
       assert.deepEqual(snapshot.files.map(file => file.path), ['README.md']);
     });
@@ -428,7 +573,7 @@ describe('outbound repository safety', () => {
       await pointHeadAtTree(root, git, treeId, 'malformed tree commit');
       await assert.rejects(
         () => snapshotRepo(root, git),
-        /selected commit tree object is malformed/,
+        /Git-native object integrity verification failed|selected commit tree object is malformed/,
       );
     });
   });
@@ -602,6 +747,139 @@ describe('outbound repository safety', () => {
         () => snapshotRepo(root, git, { timeoutMs: 1 }),
         /trusted Git command timed out/,
       );
+    });
+  });
+
+  it('terminates the full process group instead of only its leader', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'jackhammer-process-tree-'));
+    const started = path.join(root, 'grandchild-started.txt');
+    const marker = path.join(root, 'grandchild-survived.txt');
+    const grandchildScript = [
+      `require('node:fs').writeFileSync(${JSON.stringify(started)}, 'started');`,
+      `setTimeout(() => { require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'survived'); process.exit(0); }, 1_200);`,
+      'setInterval(() => {}, 1_000);',
+    ].join('');
+    const parentScript = [
+      "const { spawn } = require('node:child_process');",
+      `spawn(${JSON.stringify(process.execPath)}, ['-e', ${JSON.stringify(grandchildScript)}], { stdio: 'ignore' });`,
+      'setInterval(() => {}, 1_000);',
+    ].join('');
+    const parent = spawn(process.execPath, ['-e', parentScript], {
+      env: createGitChildEnvironment(),
+      stdio: 'ignore',
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+    });
+    const closed = new Promise<void>((resolve, reject) => {
+      parent.once('error', reject);
+      parent.once('close', () => resolve());
+    });
+    try {
+      const deadline = Date.now() + 5_000;
+      let childStarted = false;
+      while (Date.now() < deadline) {
+        try {
+          await fs.access(started);
+          childStarted = true;
+          break;
+        } catch {
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+      }
+      assert.equal(childStarted, true, 'grandchild should start before cleanup');
+      await terminateProcessTree(parent);
+      let closeTimeout: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          closed,
+          new Promise<never>((_, reject) => {
+            closeTimeout = setTimeout(() => reject(new Error('process group did not close after termination')), 5_000);
+          }),
+        ]);
+      } finally {
+        if (closeTimeout) clearTimeout(closeTimeout);
+      }
+      await new Promise(resolve => setTimeout(resolve, 1_300));
+      await assert.rejects(fs.access(marker), { code: 'ENOENT' });
+    } finally {
+      if (parent.exitCode === null && parent.signalCode === null) {
+        await terminateProcessTree(parent).catch(() => parent.kill('SIGKILL'));
+      }
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects local SSH and include configuration before reading repository objects', async () => {
+    for (const config of [
+      {
+        key: 'core.sshCommand',
+        value: 'test-placeholder',
+        reason: /configured SSH commands/,
+      },
+      {
+        key: 'core.askPass',
+        value: 'test-placeholder',
+        reason: /askpass helpers/,
+      },
+      {
+        key: 'include.path',
+        value: '',
+        reason: /configuration includes/,
+      },
+      {
+        key: 'url.ssh://example.invalid/.insteadOf',
+        value: 'https://github.com/',
+        reason: /URL rewrites/,
+      },
+    ]) {
+      await withFixture(async root => {
+        await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
+        await commitFixture(root);
+        const value = config.key === 'include.path'
+          ? path.join(root, 'untrusted.gitconfig')
+          : config.value;
+        if (config.key === 'include.path') {
+          await fs.writeFile(value, '[url "ssh://example.invalid/"]\n\tinsteadOf = https://github.com/\n');
+        }
+        const configEntry = config.key === 'core.sshCommand'
+          ? `[core]\n\tsshCommand = ${value}\n`
+          : config.key === 'core.askPass'
+            ? `[core]\n\taskPass = ${value}\n`
+          : config.key === 'include.path'
+            ? `[include]\n\tpath = "${value.replaceAll('\\', '/')}"\n`
+            : `[url "ssh://example.invalid/"]\n\tinsteadOf = ${value}\n`;
+        await fs.appendFile(path.join(root, '.git', 'config'), `\n${configEntry}`);
+        await assert.rejects(() => snapshotRepo(root, simpleGit(root)), config.reason);
+      });
+    }
+  });
+
+  it('rejects worktree-specific Git askpass configuration', async () => {
+    await withFixture(async root => {
+      await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
+      const git = await commitFixture(root);
+      await fs.appendFile(path.join(root, '.git', 'config'), '\n[extensions]\n\tworktreeConfig = true\n');
+      await fs.writeFile(path.join(root, '.git', 'config.worktree'), '[core]\n\taskPass = test-placeholder\n');
+
+      await assert.rejects(() => snapshotRepo(root, git), /askpass helpers/);
+    });
+  });
+
+  it('rejects local HTTP configuration and HTTP object alternates', async () => {
+    await withFixture(async root => {
+      await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
+      const git = await commitFixture(root);
+      await git.raw(['config', '--local', 'http.extraHeader', 'Bearer test-placeholder']);
+      await assert.rejects(() => snapshotRepo(root, git), /HTTP configuration/);
+    });
+
+    await withFixture(async root => {
+      await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
+      const git = await commitFixture(root);
+      const alternatesDir = path.join(root, '.git', 'objects', 'info');
+      await fs.mkdir(alternatesDir, { recursive: true });
+      await fs.writeFile(path.join(alternatesDir, 'http-alternates'), 'https://invalid.example/objects\n');
+      await assert.rejects(() => snapshotRepo(root, git), /object alternates/);
     });
   });
 
@@ -869,14 +1147,17 @@ describe('outbound repository safety', () => {
     }
     await withFixture(async root => {
       const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'jackhammer-outside-'));
+      const docsDirectory = path.join(root, 'docs');
+      let junctionInstalled = false;
       try {
-        const readme = path.join(root, 'README.md');
-        await fs.writeFile(readme, '# Committed content');
+        await fs.mkdir(docsDirectory);
+        await fs.writeFile(path.join(docsDirectory, 'README.md'), '# Committed content');
         await fs.writeFile(path.join(outside, 'README.md'), 'outside');
         const git = await commitFixture(root);
-        await fs.rm(readme);
+        await fs.rm(docsDirectory, { recursive: true });
         try {
-          await fs.symlink(outside, readme, 'junction');
+          await fs.symlink(outside, docsDirectory, 'junction');
+          junctionInstalled = true;
         } catch (error) {
           if (typeof error === 'object' && error !== null && 'code' in error
             && (error.code === 'EPERM' || error.code === 'EACCES')) {
@@ -886,8 +1167,11 @@ describe('outbound repository safety', () => {
           throw error;
         }
         const snapshot = await snapshotRepo(root, git);
-        assert.deepEqual(snapshot.files.map(file => file.content), ['# Committed content']);
+        assert.deepEqual(snapshot.files.map(file => [file.path, file.content]), [
+          ['docs/README.md', '# Committed content'],
+        ]);
       } finally {
+        if (junctionInstalled) await fs.unlink(docsDirectory);
         await fs.rm(outside, { recursive: true, force: true });
       }
     });
@@ -903,29 +1187,19 @@ describe('outbound repository safety', () => {
       const fixtureGit = await commitFixture(root);
       const expectedSha = (await fixtureGit.revparse(['HEAD'])).trim();
       const fakeGit = path.join(root, 'git.exe');
-      const marker = path.join(root, 'fake-git-executed.txt');
-      const preload = path.join(root, 'fake-git-preload.cjs');
       await fs.copyFile(process.execPath, fakeGit);
-      await fs.writeFile(
-        preload,
-        `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'executed');\n`,
-      );
 
       const previousPath = process.env.PATH;
-      const previousNodeOptions = process.env.NODE_OPTIONS;
       try {
         process.env.PATH = `${root}${path.delimiter}${previousPath ?? ''}`;
-        process.env.NODE_OPTIONS = `--require="${preload}"`;
         const trustedGit = await createTrustedGit(root);
+        assert.match((await trustedGit.raw(['--version'])).trim(), /^git version /i);
         assert.equal((await trustedGit.revparse(['HEAD'])).trim(), expectedSha);
         const snapshot = await snapshotRepo(root, trustedGit);
         assert.deepEqual(snapshot.files.map(file => file.content), ['# Trusted Git fixture']);
-        await assert.rejects(() => fs.stat(marker), { code: 'ENOENT' });
       } finally {
         if (previousPath === undefined) delete process.env.PATH;
         else process.env.PATH = previousPath;
-        if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
-        else process.env.NODE_OPTIONS = previousNodeOptions;
       }
     });
   });

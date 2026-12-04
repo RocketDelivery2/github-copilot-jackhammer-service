@@ -1,9 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { execFile, spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
 import type { Ignore } from 'ignore';
 import { simpleGit, type SimpleGit } from 'simple-git';
@@ -28,7 +27,6 @@ import {
 
 const require = createRequire(import.meta.url);
 const ignoreFactory = require('ignore') as () => Ignore;
-const execFileAsync = promisify(execFile);
 let configPromise: Promise<AppConfig> | undefined;
 const DISABLED_GIT_HOOKS_PATH = path.join(os.tmpdir(), `jackhammer-no-hooks-${randomUUID()}`);
 const SAFE_GIT_COMMAND_CONFIG = [
@@ -37,11 +35,25 @@ const SAFE_GIT_COMMAND_CONFIG = [
   '-c',
   'credential.interactive=never',
   '-c',
+  'core.askPass=',
+  '-c',
   `core.hooksPath=${DISABLED_GIT_HOOKS_PATH}`,
   '-c',
   'protocol.ext.allow=never',
   '-c',
   'protocol.file.allow=never',
+  '-c',
+  'protocol.ssh.allow=never',
+  '-c',
+  'core.sshCommand=',
+  '-c',
+  'http.extraHeader=',
+  '-c',
+  'http.proxy=',
+  '-c',
+  'http.sslCert=',
+  '-c',
+  'http.sslKey=',
 ];
 
 async function getConfig(): Promise<AppConfig> {
@@ -55,66 +67,59 @@ function isWithinPath(root: string, candidate: string): boolean {
     && relative !== '..' && !relative.startsWith(`..${path.sep}`));
 }
 
-function gitEnvironment(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) {
-    if (key.toUpperCase().startsWith('GIT_')) delete env[key];
+export function createGitChildEnvironment(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...SAFE_GIT_ENVIRONMENT };
+  const inheritedKeys = process.platform === 'win32'
+    ? ['SystemRoot', 'TEMP', 'TMP']
+    : ['TMPDIR'];
+  for (const key of inheritedKeys) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
   }
-  return { ...env, ...SAFE_GIT_ENVIRONMENT };
+  return env;
 }
 
 export async function resolveTrustedGitExecutable(
   workDir: string,
-  explicitPath?: string,
+  explicitPath: string,
 ): Promise<string> {
   const canonicalRoot = await fs.realpath(workDir);
-  const candidates = explicitPath
-    ? [explicitPath]
-    : (process.env.PATH ?? '')
-      .split(path.delimiter)
-      .filter(Boolean)
-      .map(directory => {
-        const absoluteDirectory = path.resolve(directory);
-        return path.join(absoluteDirectory, process.platform === 'win32' ? 'git.exe' : 'git');
-      });
-
-  for (const candidate of candidates) {
-    if (!path.isAbsolute(candidate) || isWithinPath(path.resolve(workDir), path.resolve(candidate))) {
-      if (explicitPath) {
-        throw new OutboundContentError('trusted Git executable must be an absolute path outside the repository');
-      }
-      continue;
-    }
-    try {
-      const executablePath = await fs.realpath(candidate);
-      if (isWithinPath(canonicalRoot, executablePath)) continue;
-      const stat = await fs.stat(executablePath);
-      if (!stat.isFile() || (process.platform !== 'win32' && (stat.mode & 0o111) === 0)) continue;
-      return executablePath;
-    } catch (error) {
-      if (typeof error === 'object' && error !== null && 'code' in error
-        && ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(String(error.code))) {
-        if (explicitPath) {
-          throw new OutboundContentError('trusted absolute Git executable is unavailable');
-        }
-        continue;
-      }
-      throw error;
-    }
+  if (!path.isAbsolute(explicitPath) || isWithinPath(canonicalRoot, path.resolve(explicitPath))) {
+    throw new OutboundContentError('trusted Git executable must be an absolute path outside the repository');
   }
-  throw new OutboundContentError('trusted absolute Git executable is unavailable');
+  let executablePath: string;
+  try {
+    executablePath = await fs.realpath(explicitPath);
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error
+      && ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(String(error.code))) {
+      throw new OutboundContentError('trusted absolute Git executable is unavailable');
+    }
+    throw error;
+  }
+  if (isWithinPath(canonicalRoot, executablePath)) {
+    throw new OutboundContentError('trusted Git executable must be outside the repository');
+  }
+  const stat = await fs.stat(executablePath);
+  if (!stat.isFile() || (process.platform !== 'win32' && (stat.mode & 0o111) === 0)) {
+    throw new OutboundContentError('trusted absolute Git executable is unavailable');
+  }
+  return executablePath;
 }
 
 export async function createTrustedGit(workDir: string): Promise<SimpleGit> {
-  const executable = await resolveTrustedGitExecutable(workDir);
+  const config = await getConfig();
+  const executable = await resolveTrustedGitExecutable(workDir, config.GIT_EXECUTABLE_PATH);
   const git = simpleGit({
     baseDir: workDir,
     binary: executable,
     unsafe: {
+      allowUnsafeAskPass: true,
       allowUnsafeCustomBinary: true,
       allowUnsafeCredentialHelper: true,
       allowUnsafeHooksPath: true,
       allowUnsafeProtocolOverride: true,
+      allowUnsafeSshCommand: true,
       allowUnsafeConfigPaths: true,
       allowUnsafePager: true,
     },
@@ -122,8 +127,216 @@ export async function createTrustedGit(workDir: string): Promise<SimpleGit> {
     config: SAFE_GIT_COMMAND_CONFIG.filter((_, index) => index % 2 === 1),
     timeout: { block: GIT_OBJECT_READ_TIMEOUT_MS },
   });
-  git.env(SAFE_GIT_ENVIRONMENT);
+  git.env(createGitChildEnvironment());
   return git;
+}
+
+export class TrustedGitCommandError extends Error {
+  constructor(message: string, readonly code: number) {
+    super(message);
+    this.name = 'TrustedGitCommandError';
+  }
+}
+
+export function assertGitReaderVersion(versionText: string): void {
+  // The Git-native hash-object check is separate; this gate only enables storage-format detection.
+  const match = /^git version (\d+)\.(\d+)\.(\d+)(?:[.-].*| \([^)]+\))?$/.exec(versionText.trim());
+  if (!match) {
+    throw new OutboundContentError('Git version is unrecognized; object provenance policy cannot be verified');
+  }
+  const [, majorText, minorText, patchText] = match;
+  const version = [Number(majorText), Number(minorText), Number(patchText)];
+  const supported = version[0] > 2
+    || (version[0] === 2 && (version[1] > 29 || (version[1] === 29 && version[2] >= 0)));
+  if (!supported) {
+    throw new OutboundContentError(
+      'Git >= 2.29.0 is required for storage object format detection',
+    );
+  }
+}
+
+async function assertGitExecutableVersion(
+  workDir: string,
+  executable: string,
+  timeoutMs: number,
+): Promise<void> {
+  const version = (await execGit(workDir, executable, ['--version'], 256, timeoutMs))
+    .toString('ascii').trim();
+  assertGitReaderVersion(version);
+}
+
+const PROCESS_TREE_TERMINATION_TIMEOUT_MS = 5_000;
+
+type GitNativeHashBudget = {
+  remainingObjects: number;
+  deadline: number;
+};
+
+function waitForProcessExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return new Promise(resolve => {
+    const onExit = (): void => {
+      clearTimeout(timeout);
+      resolve(true);
+    };
+    const timeout = setTimeout(() => {
+      child.removeListener('exit', onExit);
+      resolve(false);
+    }, timeoutMs);
+    child.once('exit', onExit);
+  });
+}
+
+async function terminateWindowsProcessTree(pid: number): Promise<void> {
+  const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT;
+  if (!systemRoot || !path.win32.isAbsolute(systemRoot)) {
+    throw new OutboundContentError('Windows process-tree termination is unavailable');
+  }
+  const taskkillPath = path.win32.join(systemRoot, 'System32', 'taskkill.exe');
+  const canonicalTaskkillPath = await fs.realpath(taskkillPath);
+  if (!isWithinPath(path.win32.resolve(systemRoot), path.win32.resolve(canonicalTaskkillPath))) {
+    throw new OutboundContentError('Windows process-tree utility path is invalid');
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const killer = spawn(
+      canonicalTaskkillPath,
+      ['/PID', String(pid), '/T', '/F'],
+      {
+        env: {
+          ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+          ...(process.env.TEMP ? { TEMP: process.env.TEMP } : {}),
+          ...(process.env.TMP ? { TMP: process.env.TMP } : {}),
+        },
+        stdio: 'ignore',
+        windowsHide: true,
+      },
+    );
+    const timeout = setTimeout(() => {
+      killer.kill();
+      reject(new OutboundContentError('Windows process-tree termination timed out'));
+    }, PROCESS_TREE_TERMINATION_TIMEOUT_MS);
+    killer.once('error', error => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+    killer.once('close', code => {
+      clearTimeout(timeout);
+      if (code === 0) resolve();
+      else reject(new OutboundContentError('Windows process-tree termination failed'));
+    });
+  });
+}
+
+export async function terminateProcessTree(
+  child: ChildProcess,
+  processGroup = process.platform !== 'win32',
+): Promise<void> {
+  if (child.pid === undefined) {
+    child.kill('SIGKILL');
+    return;
+  }
+  if (process.platform === 'win32') {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    try {
+      await terminateWindowsProcessTree(child.pid);
+    } catch (error) {
+      if (await waitForProcessExit(child, 250)) return;
+      throw error;
+    }
+    return;
+  }
+  try {
+    process.kill(processGroup ? -child.pid : child.pid, 'SIGKILL');
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ESRCH') return;
+    throw error;
+  }
+}
+
+async function runGitProcess(
+  workDir: string,
+  executable: string,
+  args: string[],
+  input: string | Buffer | undefined,
+  maximumOutputBytes: number,
+  timeoutMs: number,
+  failureReason: string,
+): Promise<Buffer> {
+  const child = spawn(executable, args, {
+    cwd: workDir,
+    env: createGitChildEnvironment(),
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+    detached: process.platform !== 'win32',
+  });
+  const chunks: Buffer[] = [];
+  let outputBytes = 0;
+  let outputExceeded = false;
+  let timedOut = false;
+  let inputError: NodeJS.ErrnoException | undefined;
+  let termination: Promise<void> | undefined;
+  let terminationFailed = false;
+  const requestTermination = (): void => {
+    termination ??= terminateProcessTree(child).catch(() => {
+      terminationFailed = true;
+      child.kill('SIGKILL');
+    });
+  };
+
+  const result = new Promise<Buffer>((resolve, reject) => {
+    let settled = false;
+    const finish = (action: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      action();
+    };
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      requestTermination();
+    }, timeoutMs);
+
+    child.once('error', error => finish(() => reject(error)));
+    child.stdout.on('data', (chunk: Buffer | string) => {
+      const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      if (outputBytes + data.length > maximumOutputBytes) {
+        outputExceeded = true;
+        requestTermination();
+        return;
+      }
+      outputBytes += data.length;
+      chunks.push(data);
+    });
+    child.stderr.on('data', () => {});
+    child.stdin.on('error', error => {
+      inputError = error;
+    });
+    child.once('close', code => {
+      void (async () => {
+        if (termination) await termination;
+        finish(() => {
+          if (terminationFailed) {
+            reject(new OutboundContentError('trusted Git process-tree termination failed'));
+          } else if (outputExceeded) {
+            reject(new OutboundContentError('trusted Git output exceeds its byte limit'));
+          } else if (timedOut) {
+            reject(new OutboundContentError('trusted Git command timed out'));
+          } else if (inputError && inputError.code !== 'EPIPE') {
+            reject(inputError);
+          } else if (code !== 0) {
+            reject(new TrustedGitCommandError(failureReason, code ?? -1));
+          } else {
+            resolve(Buffer.concat(chunks, outputBytes));
+          }
+        });
+      })().catch(error => finish(() => reject(error)));
+    });
+    if (input === undefined) child.stdin.end();
+    else if (Buffer.isBuffer(input)) child.stdin.end(input);
+    else child.stdin.end(input, 'ascii');
+  });
+  return result;
 }
 
 async function execGit(
@@ -133,34 +346,28 @@ async function execGit(
   maxBuffer: number,
   timeoutMs: number,
 ): Promise<Buffer> {
-  try {
-    const { stdout } = await execFileAsync(
-      executable,
-      [...SAFE_GIT_COMMAND_CONFIG, '--no-replace-objects', ...args],
-      {
-        cwd: workDir,
-        encoding: 'buffer',
-        env: gitEnvironment(),
-        maxBuffer,
-        timeout: timeoutMs,
-        windowsHide: true,
-      },
-    );
-    if (!Buffer.isBuffer(stdout)) {
-      throw new OutboundContentError('trusted Git output is unreadable');
-    }
-    return stdout;
-  } catch (error) {
-    if (typeof error === 'object' && error !== null && 'code' in error) {
-      if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-        throw new OutboundContentError('trusted Git output exceeds its byte limit');
-      }
-      if (error.code === 'ETIMEDOUT' || ('killed' in error && error.killed === true)) {
-        throw new OutboundContentError('trusted Git command timed out');
-      }
-    }
-    throw error;
-  }
+  return runGitProcess(
+    workDir,
+    executable,
+    [...SAFE_GIT_COMMAND_CONFIG, '--no-replace-objects', '--no-pager', ...args],
+    undefined,
+    maxBuffer,
+    timeoutMs,
+    'trusted Git command failed',
+  );
+}
+
+export async function runTrustedGitCommand(
+  workDir: string,
+  args: string[],
+  maximumOutputBytes = 64_000,
+  timeoutMs = GIT_OBJECT_READ_TIMEOUT_MS,
+): Promise<Buffer> {
+  const config = await getConfig();
+  const executable = await resolveTrustedGitExecutable(workDir, config.GIT_EXECUTABLE_PATH);
+  await assertGitExecutableVersion(workDir, executable, timeoutMs);
+  await assertRepositoryObjectStoreIsLocal(workDir, executable, timeoutMs);
+  return execGit(workDir, executable, args, maximumOutputBytes, timeoutMs);
 }
 
 const DEFAULT_IGNORES = [
@@ -217,6 +424,16 @@ const MAX_REPOSITORY_TREE_MANIFEST_BYTES =
   MAX_REPOSITORY_ENTRIES * (MAX_REPOSITORY_PATH_BYTES + 96);
 const MAX_GIT_COMMIT_OBJECT_BYTES = 1_000_000;
 const GIT_OBJECT_READ_TIMEOUT_MS = 30_000;
+const MAX_GIT_NATIVE_HASH_OBJECTS = 256;
+const MAX_GIT_NATIVE_HASH_DURATION_MS = 30_000;
+const GIT_NATIVE_HASH_CONCURRENCY = 4;
+function createGitNativeHashBudget(): GitNativeHashBudget {
+  return {
+    remainingObjects: MAX_GIT_NATIVE_HASH_OBJECTS,
+    deadline: Date.now() + MAX_GIT_NATIVE_HASH_DURATION_MS,
+  };
+}
+
 const SAFE_GIT_ENVIRONMENT = {
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
@@ -250,36 +467,53 @@ function validatePath(relativePath: string): void {
 
 export async function ensureRepo(workDir: string): Promise<SimpleGit> {
   const config = await getConfig();
-  await fs.mkdir(path.dirname(workDir), { recursive: true });
-  const parentGit = await createTrustedGit(path.dirname(workDir));
+  const absoluteWorkDir = path.resolve(workDir);
+  await fs.mkdir(absoluteWorkDir, { recursive: true });
+  const executable = await resolveTrustedGitExecutable(absoluteWorkDir, config.GIT_EXECUTABLE_PATH);
+  await assertGitExecutableVersion(os.tmpdir(), executable, GIT_OBJECT_READ_TIMEOUT_MS);
+  let repositoryExists = true;
   try {
-    await fs.access(path.join(workDir, '.git'));
-  } catch {
-    await parentGit.clone(config.REPO_URL, workDir, [
-      '--depth',
-      '1',
+    await fs.lstat(path.join(absoluteWorkDir, '.git'));
+  } catch (error) {
+    if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'ENOENT') {
+      throw error;
+    }
+    repositoryExists = false;
+  }
+  if (!repositoryExists) {
+    await execGit(os.tmpdir(), executable, [
+      'clone',
+      '--depth=1',
       '--branch',
       config.BASE_BRANCH,
       '--no-checkout',
-    ]);
+      config.REPO_URL,
+      absoluteWorkDir,
+    ], 1_000_000, GIT_OBJECT_READ_TIMEOUT_MS);
   }
-  const git = await createTrustedGit(workDir);
+  await assertRepositoryObjectStoreIsLocal(absoluteWorkDir, executable, GIT_OBJECT_READ_TIMEOUT_MS);
   const branchRef = `refs/remotes/jackhammer/${config.BASE_BRANCH}`;
-  await git.raw(['check-ref-format', `refs/heads/${config.BASE_BRANCH}`]);
-  await git.raw([
+  await execGit(absoluteWorkDir, executable, ['check-ref-format', `refs/heads/${config.BASE_BRANCH}`], 4_096, GIT_OBJECT_READ_TIMEOUT_MS);
+  await execGit(absoluteWorkDir, executable, [
     'fetch',
     '--no-tags',
     '--depth=1',
     config.REPO_URL,
     `+refs/heads/${config.BASE_BRANCH}:${branchRef}`,
-  ]);
-  const commitSha = (await git.revparse([branchRef])).trim();
+  ], 64_000, GIT_OBJECT_READ_TIMEOUT_MS);
+  const commitSha = (await execGit(
+    absoluteWorkDir,
+    executable,
+    ['rev-parse', '--verify', branchRef],
+    256,
+    GIT_OBJECT_READ_TIMEOUT_MS,
+  )).toString('ascii').trim();
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(commitSha)) {
     throw new OutboundContentError('required repository source identity is missing or unreadable');
   }
-  await git.raw(['update-ref', `refs/heads/${config.BASE_BRANCH}`, commitSha]);
-  await git.raw(['symbolic-ref', 'HEAD', `refs/heads/${config.BASE_BRANCH}`]);
-  return git;
+  await execGit(absoluteWorkDir, executable, ['update-ref', `refs/heads/${config.BASE_BRANCH}`, commitSha], 4_096, GIT_OBJECT_READ_TIMEOUT_MS);
+  await execGit(absoluteWorkDir, executable, ['symbolic-ref', 'HEAD', `refs/heads/${config.BASE_BRANCH}`], 4_096, GIT_OBJECT_READ_TIMEOUT_MS);
+  return createTrustedGit(absoluteWorkDir);
 }
 
 function isIgnored(relativePath: string, rules: readonly IgnoreRule[]): boolean {
@@ -299,65 +533,20 @@ async function runGitWithInput(
   workDir: string,
   executable: string,
   args: string[],
-  input: string,
+  input: string | Buffer,
   maximumOutputBytes: number,
   timeoutMs: number,
   failureReason: string,
 ): Promise<Buffer> {
-  const child = spawn(executable, [...SAFE_GIT_COMMAND_CONFIG, '--no-replace-objects', ...args], {
-    cwd: workDir,
-    env: gitEnvironment(),
-    stdio: ['pipe', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
-  const chunks: Buffer[] = [];
-  let outputBytes = 0;
-  let outputExceeded = false;
-  let timedOut = false;
-  let inputError: NodeJS.ErrnoException | undefined;
-  const timeout = setTimeout(() => {
-    timedOut = true;
-    child.kill();
-  }, timeoutMs);
-
-  child.stdout.on('data', (chunk: Buffer | string) => {
-    const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    if (outputBytes + data.length > maximumOutputBytes) {
-      outputExceeded = true;
-      child.kill();
-      return;
-    }
-    outputBytes += data.length;
-    chunks.push(data);
-  });
-  child.stderr.on('data', () => {});
-  child.stdin.on('error', error => {
-    inputError = error;
-  });
-
-  const processResult = new Promise<void>((resolve, reject) => {
-    child.once('error', reject);
-    child.once('close', code => {
-      if (outputExceeded) {
-        reject(new OutboundContentError('trusted Git output exceeds its byte limit'));
-      } else if (timedOut) {
-        reject(new OutboundContentError('trusted Git command timed out'));
-      } else if (inputError && inputError.code !== 'EPIPE') {
-        reject(inputError);
-      } else if (code !== 0) {
-        reject(new OutboundContentError(failureReason));
-      } else {
-        resolve();
-      }
-    });
-  });
-  child.stdin.end(input, 'ascii');
-  try {
-    await processResult;
-  } finally {
-    clearTimeout(timeout);
-  }
-  return Buffer.concat(chunks, outputBytes);
+  return runGitProcess(
+    workDir,
+    executable,
+    [...SAFE_GIT_COMMAND_CONFIG, '--no-replace-objects', '--no-pager', ...args],
+    input,
+    maximumOutputBytes,
+    timeoutMs,
+    failureReason,
+  );
 }
 
 function objectIdPattern(format: GitObjectFormat): RegExp {
@@ -383,6 +572,71 @@ export function verifyGitObjectContent(
   return content;
 }
 
+export async function verifyGitObjectContentWithGit(
+  workDir: string,
+  executable: string,
+  objectId: string,
+  type: GitObject['type'],
+  content: Buffer,
+  format: GitObjectFormat,
+  timeoutMs: number,
+): Promise<void> {
+  let output: Buffer;
+  try {
+    output = await runGitWithInput(
+      workDir,
+      executable,
+      ['hash-object', '-t', type, '--stdin'],
+      content,
+      128,
+      timeoutMs,
+      'Git-native object identity validation failed',
+    );
+  } catch (error) {
+    if (error instanceof TrustedGitCommandError) {
+      throw new OutboundContentError('Git-native object integrity verification failed');
+    }
+    throw error;
+  }
+  const nativeObjectId = output.toString('ascii').trim();
+  if (!objectIdPattern(format).test(nativeObjectId) || nativeObjectId !== objectId) {
+    throw new OutboundContentError('Git-native object identity is invalid');
+  }
+}
+
+async function verifyGitObjectsWithGit(
+  workDir: string,
+  executable: string,
+  objects: readonly GitObject[],
+  format: GitObjectFormat,
+  timeoutMs: number,
+  budget: GitNativeHashBudget,
+): Promise<void> {
+  if (objects.length > budget.remainingObjects) {
+    throw new OutboundContentError('native Git object verification count limit exceeded');
+  }
+  budget.remainingObjects -= objects.length;
+  for (let offset = 0; offset < objects.length; offset += GIT_NATIVE_HASH_CONCURRENCY) {
+    const remainingDurationMs = budget.deadline - Date.now();
+    if (remainingDurationMs <= 0) {
+      throw new OutboundContentError('native Git object verification time limit exceeded');
+    }
+    const batch = objects.slice(offset, offset + GIT_NATIVE_HASH_CONCURRENCY);
+    const batchTimeoutMs = Math.max(1, Math.min(timeoutMs, remainingDurationMs));
+    const results = await Promise.allSettled(batch.map(object => verifyGitObjectContentWithGit(
+      workDir,
+      executable,
+      object.objectId,
+      object.type,
+      object.content,
+      format,
+      batchTimeoutMs,
+    )));
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure?.status === 'rejected') throw failure.reason;
+  }
+}
+
 async function readGitObjectsBatch(
   workDir: string,
   executable: string,
@@ -391,6 +645,7 @@ async function readGitObjectsBatch(
   maximumOutputBytes: number,
   timeoutMs: number,
   label: string,
+  hashBudget: GitNativeHashBudget,
 ): Promise<GitObject[]> {
   if (requests.length === 0) return [];
   const input = `${requests.map(request => request.objectId).join('\n')}\n`;
@@ -441,6 +696,7 @@ async function readGitObjectsBatch(
   if (cursor !== output.length) {
     throw new OutboundContentError(`${label} response has trailing bytes`);
   }
+  await verifyGitObjectsWithGit(workDir, executable, objects, format, timeoutMs, hashBudget);
   return objects;
 }
 
@@ -552,6 +808,7 @@ async function readCommitTree(
   rootTreeId: string,
   format: GitObjectFormat,
   timeoutMs: number,
+  hashBudget: GitNativeHashBudget,
 ): Promise<CommitTreeDirectory> {
   const root: CommitTreeDirectory = { directories: new Map(), files: new Map() };
   let level: CommitTreeObjectTraversalItem[] = [{
@@ -579,6 +836,7 @@ async function readCommitTree(
       remainingBytes,
       timeoutMs,
       'selected commit tree object',
+      hashBudget,
     );
     treeBytesRead += trees.reduce((total, tree) => total + tree.content.length, 0);
     const nextLevel: CommitTreeObjectTraversalItem[] = [];
@@ -647,6 +905,7 @@ async function readCommitBlobsBatch(
   entries: readonly GitTreeEntry[],
   timeoutMs: number,
   label: string,
+  hashBudget: GitNativeHashBudget,
 ): Promise<Map<string, Buffer>> {
   if (entries.length === 0) return new Map();
   const contents = new Map<string, Buffer>();
@@ -670,6 +929,7 @@ async function readCommitBlobsBatch(
     totalBytes + entries.length * (idLength + 32),
     timeoutMs,
     label,
+    hashBudget,
   );
   for (let index = 0; index < entries.length; index += 1) {
     contents.set(entries[index].path, objects[index].content);
@@ -687,11 +947,14 @@ async function gitConfigHasKeyMatching(
     const output = await execGit(
       workDir,
       executable,
-      ['config', '--local', '--name-only', '--get-regexp', pattern],
+      ['config', '--no-includes', '--show-scope', '--name-only', '--get-regexp', pattern],
       64_000,
       timeoutMs,
     );
-    return output.length > 0;
+    return output.toString('utf8').split(/\r?\n/).some(line => {
+      const [scope] = line.split(/\s+/, 1);
+      return scope === 'local' || scope === 'worktree';
+    });
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 1) {
       return false;
@@ -716,16 +979,43 @@ async function assertRepositoryObjectStoreIsLocal(
     throw new OutboundContentError('repository object store location is ambiguous');
   }
   const alternatesFile = path.join(commonDirectory, 'objects', 'info', 'alternates');
-  try {
-    await fs.lstat(alternatesFile);
-    throw new OutboundContentError('external Git object alternates are not permitted');
-  } catch (error) {
-    if (error instanceof OutboundContentError) throw error;
-    if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'ENOENT') {
-      throw error;
+  const httpAlternatesFile = path.join(commonDirectory, 'objects', 'info', 'http-alternates');
+  for (const alternateFile of [alternatesFile, httpAlternatesFile]) {
+    try {
+      await fs.lstat(alternateFile);
+      throw new OutboundContentError('external Git object alternates are not permitted');
+    } catch (error) {
+      if (error instanceof OutboundContentError) throw error;
+      if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'ENOENT') {
+        throw error;
+      }
     }
   }
 
+  const hasConfigIncludes = await gitConfigHasKeyMatching(
+    workDir,
+    executable,
+    '^(include\\.path|includeif\\..*\\.path)$',
+    timeoutMs,
+  );
+  const hasSshCommand = await gitConfigHasKeyMatching(
+    workDir,
+    executable,
+    '^core\\.sshcommand$',
+    timeoutMs,
+  );
+  const hasAskPass = await gitConfigHasKeyMatching(
+    workDir,
+    executable,
+    '^core\\.askpass$',
+    timeoutMs,
+  );
+  const hasHttpConfig = await gitConfigHasKeyMatching(
+    workDir,
+    executable,
+    '^http\\..*$',
+    timeoutMs,
+  );
   const hasPartialClone = await gitConfigHasKeyMatching(
     workDir,
     executable,
@@ -744,6 +1034,18 @@ async function assertRepositoryObjectStoreIsLocal(
     '^url\\..*\\.insteadof$',
     timeoutMs,
   );
+  if (hasConfigIncludes) {
+    throw new OutboundContentError('Git configuration includes are not permitted');
+  }
+  if (hasSshCommand) {
+    throw new OutboundContentError('configured SSH commands are not permitted');
+  }
+  if (hasAskPass) {
+    throw new OutboundContentError('configured Git askpass helpers are not permitted');
+  }
+  if (hasHttpConfig) {
+    throw new OutboundContentError('repository HTTP configuration is not permitted');
+  }
   if (hasPartialClone) {
     throw new OutboundContentError('partial Git object stores are not permitted');
   }
@@ -762,6 +1064,7 @@ async function walkCommitTree(
   timeoutMs: number,
   root: CommitTreeDirectory,
   rootRules: readonly IgnoreRule[],
+  hashBudget: GitNativeHashBudget,
 ): Promise<GitTreeEntry[]> {
   const files: GitTreeEntry[] = [];
   const ignoreReadBudget = { bytesRead: 0 };
@@ -806,6 +1109,7 @@ async function walkCommitTree(
       ignoreEntries,
       timeoutMs,
       'selected commit ignore object',
+      hashBudget,
     );
     ignoreReadBudget.bytesRead += levelBytes;
 
@@ -870,7 +1174,12 @@ export async function snapshotRepo(
 ): Promise<RepoSnapshot> {
   const config = await getConfig();
   const timeoutMs = options.timeoutMs ?? GIT_OBJECT_READ_TIMEOUT_MS;
-  const executable = await resolveTrustedGitExecutable(workDir, options.gitExecutable);
+  const hashBudget = createGitNativeHashBudget();
+  const executable = await resolveTrustedGitExecutable(
+    workDir,
+    options.gitExecutable ?? config.GIT_EXECUTABLE_PATH,
+  );
+  await assertGitExecutableVersion(workDir, executable, timeoutMs);
   await assertRepositoryObjectStoreIsLocal(workDir, executable, timeoutMs);
   const formatName = (await execGit(
     workDir,
@@ -915,9 +1224,10 @@ export async function snapshotRepo(
     MAX_GIT_COMMIT_OBJECT_BYTES + 128,
     timeoutMs,
     'selected commit object',
+    hashBudget,
   );
   const rootTreeId = parseCommitTreeObject(commit.content, format);
-  const commitTree = await readCommitTree(workDir, executable, rootTreeId, format, timeoutMs);
+  const commitTree = await readCommitTree(workDir, executable, rootTreeId, format, timeoutMs, hashBudget);
   const recentChanges = (await execGit(
     workDir,
     executable,
@@ -941,7 +1251,7 @@ export async function snapshotRepo(
     throw new OutboundContentError('repository history is missing, ambiguous, or exceeds its byte limit');
   }
   const rootRules = [{ base: '', matcher: ignoreFactory().add(DEFAULT_IGNORES) }];
-  const all = await walkCommitTree(workDir, executable, format, timeoutMs, commitTree, rootRules);
+  const all = await walkCommitTree(workDir, executable, format, timeoutMs, commitTree, rootRules, hashBudget);
   all.sort((a, b) => scoreFile(a.path) - scoreFile(b.path)
     || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
@@ -985,6 +1295,7 @@ export async function snapshotRepo(
     selected,
     timeoutMs,
     'selected commit blob',
+    hashBudget,
   );
   const files: RepoFile[] = [];
   let total = 0;

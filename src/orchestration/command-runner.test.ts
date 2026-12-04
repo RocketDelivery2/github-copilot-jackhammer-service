@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import process from 'node:process';
 import { describe, it } from 'node:test';
 import { createAdaptiveQueuePreview } from './adapter.js';
@@ -9,6 +12,21 @@ import {
 } from './command-runner.js';
 
 describe('command runner capture', () => {
+  it('rejects Git executable names before launching commands in checkout directories', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'jackhammer-command-runner-'));
+    try {
+      await fs.writeFile(path.join(root, 'git.exe'), 'must not be launched');
+      for (const command of ['git', 'git.exe', path.join(root, 'git.exe')]) {
+        await assert.rejects(
+          () => executeCommandCapture({ command, cwd: root }),
+          /Git invocations must use the trusted Git runner/,
+        );
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('captures stdout and exitCode 0 for successful commands', async () => {
     const result = await executeCommandCapture({
       command: process.execPath,

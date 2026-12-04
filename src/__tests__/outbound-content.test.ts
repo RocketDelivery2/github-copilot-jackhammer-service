@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import process from 'node:process';
 import { describe, it } from 'node:test';
 import type { CopilotGuidance, CopilotResult, RepoSnapshot } from '../types.js';
 import {
   MAX_GUIDANCE_FIELD_BYTES,
   MAX_RECENT_CHANGES_BYTES,
 } from '../outbound-content.js';
+
+process.env.GIT_EXECUTABLE_PATH ??= path.resolve('test-git');
 
 function repoFile(path: string, content: string) {
   return { path, content, bytes: Buffer.byteLength(content, 'utf8') };
