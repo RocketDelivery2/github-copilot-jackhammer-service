@@ -1,369 +1,419 @@
-<!-- Sanitized status report published by Claude (independent reviewer). Original task: JH-R017-CLAUDE-SECURITY-ACCEPTANCE (2026-12-04, backfilled at 20261204T062602Z). Reviewed refs: main cb97f9330c4a370630460a6191822fdadb14bc58, PR #296 2f1b4ba3070306f661c0b1aea9acd0f8f2591c37, PR #294 c5b8dfba9edf99b374789c594959992d0090bbbf. Superseded by later reports in history/. -->
+<!-- Sanitized status report published by Claude (independent reviewer). Task: JH-R018-CLAUDE-QA-ACCEPTANCE, published 20261204T062619Z. Reviewed refs: main cb97f9330c4a370630460a6191822fdadb14bc58, PR #310 f1c862a99e00eb64d2147355f1cf312be3f13bb0, PR #294 c5b8dfba9edf99b374789c594959992d0090bbbf, PR #296 2f1b4ba3070306f661c0b1aea9acd0f8f2591c37. Verdict: PR #310 CHANGES_REQUESTED. -->
 
-# JH-R017 — Claude security acceptance and QA release gates
+# JH-R018 — Claude independent QA acceptance and security release decisions
 
-- **Task:** JH-R017-CLAUDE-SECURITY-ACCEPTANCE (finishes JH-R016-CLAUDE-SECURITY-RELEASE)
-- **Agent / role:** Claude (Opus 5.5), principal security architect, independent reviewer
-- **Mode:** read-only. No code edits, settings changes, comments, approvals, merges, credentials, provider calls or deployment. GitHub data came from the authenticated read API, the **unauthenticated** public Actions API, and two public run pages plus one GitHub Docs page read in a browser without signing in.
+- **Task:** JH-R018-CLAUDE-QA-ACCEPTANCE
+- **Agent / role:** Claude (Opus 5.5), principal security architect and independent reviewer
+- **Mode:** read-only source review. The one authorized GitHub write is status-report publication to branch `jh-agent-report-claude`.
+- **Not done:** no source edits, merges, approvals, review submissions, comments, live providers, credentials or deployment.
 - **Date:** 2026-12-04 (UTC)
-- **Supersedes:** nothing. It extends R012 and R016, whose findings stand unless corrected here.
+- **Builds on:** JH-R012, JH-R016 and JH-R017, which are unchanged unless corrected here.
 
-**Tested vs assured.** Each finding below carries a tag:
-- **[TESTED]** I ran it or read it live in this session.
-- **[SOURCE]** I read it in the exact source or GitHub configuration, but did not execute it.
-- **[DERIVED]** It is reasoning from the tested or source findings.
-- **[ASSURANCE]** It is a security property claimed under stated assumptions. It is not a test result.
-
----
-
-## 0. Bottom line
-
-1. **SHA-1: choose Option C+D.** Merge PR #296 as the confidentiality fix once it has a **fail-closed SHA-1 self-qualification gate**. That gate is a bounded, explicitly weaker assurance contract. Separately, require **external Git binary provenance** before production activation (Q3 operator-recorded, Q4 automated). Option A at merge time is not proportionate. Option B disables every GitHub-hosted repository. OD-4 is **preserved, not weakened** (§1.4).
-2. **PR #296 at `2f1b4ba` must not merge.** It has no SHA-1 gate. The required change is small and was already approved.
-3. **The issue #94 controls audit is blind.** Its workflow token cannot read branch protection. The script treats GitHub's error body as data, so it reports **all six** checks as FAIL whatever the real settings are. Two of its six claims are false today (deletions are blocked; "up to date" is on). The other four are true. **[TESTED]**
-4. **The `startup_failure` runs are GitHub's new default `pull_request_target` block for public repositories, enforced since 2026-12-02.** The cause is not a repository bug. The effect is that `safe-automerge`, `dependabot-auto-merge` and `dependabot-auto-approve` **no longer run at all**. That makes merges safer. It does not affect QA. **[TESTED]** I recommend **not** re-allowing that trigger.
-5. **Merge sequence from R016 still holds** (refs unchanged): review #294 at `c5b8dfb`, merge it, add the gate to #296, re-review, then merge #296. JH-SAFE-001 and #297 stay separate and later.
+**Evidence tags used throughout:**
+- **[TESTED]** I ran it in this session.
+- **[SOURCE]** I read it in exact source or config.
+- **[DERIVED]** Reasoning from the above.
+- **[ASSURANCE]** A property claimed under stated assumptions. It is not a test result.
 
 ---
 
-## 1. Verified refs (refreshed 2026-12-04 ~05:20Z) [TESTED]
+## 0. Outcome
 
-| Ref | Live value | Same as R016 |
+1. **PR #310 at `f1c862a`: CHANGES_REQUESTED, with two small evidence-integrity corrections.**
+   - The lane is well built, test-only and least-privilege. It passed for me twice, including inside a network namespace with no network, with byte-identical manifests.
+   - Its manifest reports `githubWritesObserved: 0`, but nothing in the lane ever observes or counts GitHub writes. The value is a hard-coded constant.
+   - Its in-process network guard is bypassed by `worker_threads` and `process.binding('tcp_wrap')`. I demonstrated both.
+   - Neither issue is a production risk. Both overstate what the evidence proves, which the project's evidence rules forbid.
+2. **PR #296 is unchanged at `2f1b4ba`. The SHA-1 self-report gate has not landed.** The R017 verdict stands: do not merge this head.
+3. **SHA-1 policy:** C+D stands. The self-report gate is a **weaker interim control, not R011's "independently verified trust source"**. Exact guarantees, non-guarantees and the Q3 provenance procedure are in §2.
+4. **Branch protection:**
+   - The real gaps are no required approvals, no required checks, force-push allowed, admin bypass open, and repository auto-merge on.
+   - Issue #94's "deletions allowed" and "up-to-date disabled" are false alarms. They come from a token that cannot read branch protection.
+5. **Status reports:** published to `jh-agent-report-claude` (R017 backfill first, then R018). Commit SHAs are in §6.
+
+---
+
+## 1. Verified refs [TESTED, 2026-12-04 ~06:30Z]
+
+| Ref | Live | Expected |
 |---|---|---|
-| `main` | `cb97f9330c4a370630460a6191822fdadb14bc58` (last commit 2026-11-19) | yes |
-| PR #296 | head `2f1b4ba3070306f661c0b1aea9acd0f8f2591c37`, base `cb97f93`, draft, unmerged, `clean` | yes |
-| PR #294 | head `c5b8dfba9edf99b374789c594959992d0090bbbf`, base `cb97f93`, draft, unmerged, `clean` | yes |
-| Repository | public, owner type **User** (personal account), `allow_auto_merge: true`, `delete_branch_on_merge: true` | yes |
+| `main` | `cb97f9330c4a370630460a6191822fdadb14bc58` | match |
+| PR #310 | head `f1c862a99e00eb64d2147355f1cf312be3f13bb0` (`chatgpt/jh-qa-offline-001`), base and merge-base `cb97f93`, draft, `clean`. 7 files, +1400/−0. 3 commits (`ac45506`, `5e8ee83`, `f1c862a`). Opened by `github-actions[bot]`; commits authored by the repository owner | match |
+| PR #294 | head `c5b8dfba9edf99b374789c594959992d0090bbbf`, draft, `clean` | match; still **unreviewed** at this head |
+| PR #296 | head `2f1b4ba3070306f661c0b1aea9acd0f8f2591c37`, draft, `clean`, last updated 04:26:59Z | match; **SHA-1 gate not landed** |
 
-Because the refs are unchanged, R016's validation still applies with no re-run needed:
-- #294: 528/528 tests pass.
-- #296: 581 pass, 3 skipped.
-- Combined merge tree `1657fbeb…`: 583 pass, 3 skipped, 0 fail.
-- All three pass with no network, and build and lint exit 0.
-
----
-
-## 2. Part 1 — SHA-1 trust adjudication
-
-### 2.1 "Prior PASS vs Codex" is not a contradiction
-- **R009 Addendum 2** gave PASS at `2f1b4ba` on the **four R008 gates and OD-3 only**. It listed "SHA-1 collision resistance is not qualified" as unresolved risk 1, needing a human decision. **[SOURCE]**
-- **R012** then returned **CHANGES_REQUIRED** at the same head, for exactly that gap. **[SOURCE]**
-- So Claude and Codex agree that `2f1b4ba` should not merge. The only disagreement is about **what remedy is required for merge**.
-
-### 2.2 Options compared
-
-| | **A. Attested SHA1DC Git builds** | **B. SHA-256-only production snapshots** | **C. SHA-1 under a bounded weaker assurance contract** (self-report gate) | **D. Separate the confidentiality fix from a stricter provenance gate** |
-|---|---|---|---|---|
-| **What it is** | Before any SHA-1 read, verify a signed or independently verified Git package or build (Authenticode signer allowlist on Windows; signed package metadata plus `dpkg --verify` / `rpm -V` on Linux), bound to the launcher and the real binary | Refuse SHA-1 object-format repositories | Require Git ≥ 2.50 whose `git version --build-options` prints exactly `SHA-1: SHA1_DC`, from the same resolved `GIT_EXECUTABLE_PATH`, before any `cat-file`, provider call or GitHub mutation. Fail closed. No bypass | Merge #296 as the egress and privacy fix. Put binary provenance (A-class controls) on the production-activation path |
-| **Attacker it stops** | Honest misconfiguration, plus binary substitution by a non-root user or a supply-chain swap of the package, provided signature roots are intact | Every SHA-1 collision attacker, because there is no SHA-1 at all | Honest or misconfigured builds (OpenSSL, BLK or Apple backends; Git < 2.50) | Does not stop an attacker by itself. It places controls at the right gate |
-| **Attacker it does not stop** | A root or host compromise; a malicious vendor; unknown collision classes | — | A hostile or patched binary that lies in its self-report. Such a binary already controls every object byte, so DC adds nothing against it **[DERIVED]** | — |
-| **Actual guarantee** **[ASSURANCE]** | The binary is the vendor's build, so the vendor's DC configuration applies. Detection of **known** collision classes. **Not** collision resistance | Real collision resistance (SHA-256) | The trusted, operator-chosen binary **reports** a DC backend, and every verified object goes through that binary's `hash-object`, where a DC hit fails closed. Detection of **known** classes only. **Not** collision resistance, **not** binary authentication | Confidentiality improves now. Provenance assurance is gated before trust is extended |
-| **Compatibility loss** | Each platform needs a qualified artifact and trust root, and none exists yet (Copilot, REPORTED). SHA-1 is unusable until that is built | **All GitHub-hosted repositories, including Jackhammer's own.** GitHub does not host SHA-256 repositories (secondary sources; UNKNOWN per R012) | Git < 2.50 is refused for SHA-1 (stock Ubuntu 24.04 Git 2.43 is refused **[TESTED R012]**). Self-analysis is preserved on Git ≥ 2.50 DC builds | None |
-| **Operational burden** | High: per-OS verifier code, a trust-root list, update churn, and Windows launcher-to-real-binary binding | Low code cost, but the product is unusable | Low: one parser function, one call site, tests and docs | Low: a written gate definition (this report) |
-| **Negative tests that prove it** | Unsigned or wrong-signer binary refused; signer is right but the binary hash is not in the signed manifest; launcher signed but target unsigned; revoked or expired cert; offline verification failure, each with zero `cat-file`, provider or GitHub calls | A SHA-1 repository is refused before any object read; a SHA-256 repository passes | R012 §10 items 1–11: missing `SHA-1:` line; OpenSSL, BLK and Apple backends; spoof formats (suffix, leading space, case, Unicode, duplicates, `non-collision-detecting-SHA-1:` only); CRLF accepted but trailing space rejected; non-zero exit, timeout or oversize; Git 2.49; bypass env and config ignored; argv[0] binding; a real DC Git positive that **fails, not skips** | Gate matrix §4 is enforced by the checklist, and QA results carry a gate label |
-| **Assessment** | Proportionate for **Q4**. Not proportionate for the #296 merge | **Rejected:** it disables the product | **Chosen** for merge | **Chosen** for gate placement |
-
-### 2.3 SHA1DC_FINAL_VERDICT
-**Adopt C + D.**
-- **For the PR #296 merge:** Option C, implemented exactly as R012 §6, with the R012 §10 tests and honest docs.
-- **Before production activation:** Option A-class external binary provenance. At **Q3** it is operator-recorded. At **Q4** it is automated and covers the whole Git TCB, including the launcher and the real binary.
-- **Option B is rejected.**
-- **Option A as a merge blocker is rejected.** Against the only adversary it adds protection for (a substituted binary), a DC-only attestation is incoherent unless it authenticates the whole binary that is already trusted for every object read. That whole-binary authentication is exactly the production gate.
-
-**Acceptance conditions for C at merge:**
-1. The gate runs after `--show-object-format=storage` returns `sha1` and **before** any `cat-file`, provider call or GitHub mutation, on the **same** resolved executable, with the same sanitized environment, config, timeout and byte cap.
-2. Accept only exactly one `SHA-1: SHA1_DC` line, stripping at most one trailing CR. Reject everything else listed in R012 §6.2.
-3. Use a stable `OutboundContentError` message. No environment variable, config key or option may skip the gate.
-4. The SHA-256 path is unchanged.
-5. All R012 §10 tests pass. Linux and Windows CI show the real SHA-1 self-repository snapshot **passing on a DC Git ≥ 2.50**. If the runner's Git is older, CI must go red and Git must be pinned. It must not skip.
-6. `.env.example` and error text say "self-reported compile-time backend of a trusted binary; detects known collision-attack classes; not collision resistance; not an attestation against a hostile binary."
-7. A fresh exact-head review of the new head (Claude, with Codex optional) and the combined-tree check from §6.
-
-### 2.4 OD-4 is preserved, not weakened
-- OD-4 requires verification of the full commit → root tree → recursive trees → path, mode, type and ID → blob-byte chain with the detected object format. R009 found #296 meets that at `2f1b4ba`. **[SOURCE]**
-- OD-4 also requires that the PR "Specify and test SHA-1 collision-detection limitations; do not silently assume Node SHA-1 rehash is Git SHA1DC". Option C is exactly that specification plus its tests.
-- What C does **not** provide is the R011 literal "operator-controlled, independently verified trust source". Christopher scoped that to the production gate on the R012 decision card ("Self-report gate now, signing later"). This report keeps that scoping and **moves the requirement; it does not delete it**: the requirement is Q3 and Q4 acceptance item P-1 (§4).
+**Pairwise merges [TESTED]:**
+- `git merge-tree` is clean for #310+#296, #310+#294, and #310 on top of the #296+#294 combination. The triple tree is `4fbb79b2…`.
+- On the triple tree, offline (`unshare -rn`, `env -i`, empty `HOME`):
+  - `qa:offline`: success, 107/107.
+  - `npm test`: 593 tests, 590 pass, 3 skipped, 0 fail.
+  - lint: 0.
 
 ---
 
-## 3. Part 2 — Branch protection and workflows
+## 2. Part A — PR #310 security review at `f1c862a`
 
-### 3.1 Issue #94 [TESTED]
-- Issue #94 is open, labelled `controls-audit`, created 2026-08-02, with 78 comments (75 from the bot). The newest is 2026-12-04T04:21Z.
-- Every bot report since September lists the **same six FAILs**.
+### 2.1 What it changes [SOURCE]
 
-**Root cause: the audit cannot read what it audits.**
-- `controls-audit.yml` runs `gh api repos/$REPO/branches/main/protection 2>/dev/null || true` using `GITHUB_TOKEN`, with permissions `contents: read, issues: write`. **[SOURCE]**
-- Reading branch protection needs repository **administration** read access, which `GITHUB_TOKEN` cannot be granted (GitHub's documented permission model; **[DERIVED]** for this run, because the Actions log needs sign-in).
-- `gh api` writes the JSON error body to **stdout** on failure. **[TESTED]**: a 404 path returned `{"message":"Not Found",…}` on stdout.
-- So `BP_JSON` is non-empty, the script's "unable to read" branch never fires, and every `jq` check evaluates to false.
-- **Proof that it is blind:** the audit says "branch deletions allowed" and "up to date disabled". The live API (admin-scoped read in this session) shows `allow_deletions.enabled: false` and `required_status_checks.strict: true`. **[TESTED]** Only an unreadable response explains reporting both as FAIL.
-
-| Audit claim | Live truth [TESTED] | Real issue? | Class |
-|---|---|---|---|
-| ≥1 approving review not enforced | `required_approving_review_count: 0` | **Yes** | Repository setting |
-| Up-to-date branches disabled | `strict: true`, but there are no required contexts, so it is ineffective in practice | Partly. It works once checks are required | Repository setting + audit false positive |
-| Missing required `test-and-build` | `contexts: []`, `checks: []` | **Yes** | Repository setting |
-| Missing required `CodeQL` | Not required | **Yes** | Repository setting |
-| Force pushes allowed | `allow_force_pushes.enabled: true` | **Yes** | Repository setting |
-| Deletions allowed | `allow_deletions.enabled: false` | **No, false positive** | Workflow misconfiguration (audit) |
-| (implicit) audit can read protection | It cannot | **Yes** | **Missing access rights** + workflow misconfiguration (error not detected) |
-
-- **GitHub plan limitations:** none found. Branch protection and rulesets, including required reviews, required checks, force-push and deletion blocks, are available for **public** repositories on the Free plan. **[DERIVED** from GitHub's plan docs; not re-fetched**]**
-- On a **personal-account** repository, "restrict who can push" is not available. Nothing in the checklist needs it.
-- **Other settings:** `enforce_admins: false`, `required_signatures: false`, `required_linear_history: false`, `required_conversation_resolution: false`, no rulesets. **[TESTED]**
-
-### 3.2 `startup_failure` runs [TESTED]
-- **33 runs**, all `pull_request_target`: 11 each for `safe-automerge`, `dependabot-auto-merge` and `dependabot-auto-approve`. All were on PR #296 and #294 pushes from **2026-12-03 onward**.
-- The last successful `safe-automerge` run was 2026-11-28T08:40Z.
-- Neither `main` (2026-11-19) nor these workflow files (2026-08-01) changed in between.
-- The annotation on both run pages I opened (safe-automerge #158 and dependabot-auto-merge #206) reads: "GitHub restricts `pull_request_target` on public repositories by default. To allow the event trigger, configure an Actions policy."
-- GitHub Docs ("Securely using pull_request_target", read live) say that for public repositories without an Actions event policy, a default policy blocks `pull_request_target`, and that GitHub would **enforce it on 2026-12-02**. That date matches the first failure.
-
-| Affected workflow | Effect now | Class | Impact on QA | Impact on merge security |
-|---|---|---|---|---|
-| `safe-automerge.yml` | Never runs. Cannot arm `gh pr merge --auto` | GitHub platform policy (not plan, not access) | **None** | **Positive:** removes a path where an `automation` **label** satisfied the actor gate and `--auto` merged immediately because zero checks and reviews were required (R016 §3) |
-| `dependabot-auto-merge.yml` | Never runs. Dependabot PRs are no longer auto-merged | Same | None | **Positive:** dependency updates could previously auto-merge without required tests |
-| `dependabot-auto-approve.yml` | Never runs | Same | None | Positive |
-| `auto-merge.yml` (`pull_request` trigger) | **Still runs.** `approve-and-merge` reported success at `2f1b4ba` and `c5b8dfb`. R016 found its approve and merge steps skipped at `2f1b4ba` because the gates failed (draft) | Workflow design | None | **Still a live auto-approve and auto-merge path.** Gate logic is the only control while branch protection enforces nothing |
-| `controls-audit.yml` | Runs daily and appends a false-but-alarming report to #94 | Workflow misconfiguration + missing access rights | None | **Negative:** the drift signal is useless, so real drift is invisible |
-| Review bots (architecture, engineering-quality) | Post long comments on PRs | Noise | None | None |
-
-**Recommendation:** leave the default `pull_request_target` block in place. Do **not** create an allow policy. If Dependabot auto-merge is wanted later, rebuild it on `pull_request` after branch protection requires checks. The broken audit should be fixed or retired: fixing it needs a token with administration read, so a fine-grained PAT stored as a secret is an operator credential decision. Until then, record branch-protection state manually at each gate.
-
-### 3.3 Operator-executable branch-protection checklist (do not run until Christopher decides)
-
-Location: **Settings → Branches → Branch protection rules → `main` → Edit**. A ruleset can do the same under **Settings → Rules → Rulesets**.
-
-1. ☐ **Require a pull request before merging** → on.
-2. ☐ **Required approvals: 1.** Sole-maintainer caveat: GitHub does not let you approve your own PR. Either leave **"Do not allow bypassing the above settings"** off, so you can merge your own PRs with the admin bypass (which is recorded), or add a second reviewer account. Copilot- and Codex-authored PRs can be approved by you normally. **Human decision H-4.**
-3. ☐ **Dismiss stale pull request approvals when new commits are pushed** → on. This enforces the exact-head rule.
-4. ☐ **Require approval of the most recent reviewable push** → on.
-5. ☐ **Require status checks to pass** → on. ☐ **Require branches to be up to date** → on (already `strict`).
-6. ☐ Add required checks, typed exactly as they appear on PR heads **[TESTED names]**:
-   - `test-and-build` (app: GitHub Actions)
-   - `CodeQL` (app: GitHub Advanced Security)
-   - **After PR #296 merges:** `windows-repository-tests`. Do **not** add it earlier: PR #294's branch has no such job, so #294 would wait forever.
-7. ☐ **Require conversation resolution before merging** → on (optional; recommended).
-8. ☐ **Allow force pushes** → **off**.
-9. ☐ **Allow deletions** → off (already off; confirm).
-10. ☐ **Do not allow bypassing the above settings** (enforce admins) → your choice per item 2. Turn it on at **Q4**, with a second reviewer identity.
-11. ☐ **Settings → General → Pull Requests → Allow auto-merge** → **off** until Q4 is separately approved. This neutralizes `auto-merge.yml`'s `--auto` path even if its gates misfire.
-12. ☐ **Settings → Actions → General → Workflow permissions** → "Read repository contents and packages permissions" and **uncheck "Allow GitHub Actions to create and approve pull requests"**. Workflows that declare explicit write permissions still get them. This blocks `GITHUB_TOKEN` approvals, which removes the `auto-merge.yml` and Dependabot approve paths.
-13. ☐ Leave the default **`pull_request_target` block** in place (no allow policy).
-14. ☐ After the changes, record a screenshot or `gh api repos/…/branches/main/protection` output into the gate evidence. The automated audit cannot confirm it (§3.1).
-
-These are repository-settings changes. The project rules say agents may not make them. Each item is reversible.
-
----
-
-## 4. Part 3 — Release gates: acceptance criteria
-
-The criteria are checkable. "Evidence" names what must be recorded. Labels: **E-n** egress, **D-n** DRY_RUN, **T-n** task admission, **S-n** source identity, **M-n** mutation control, **P-n** provenance.
-
-### Q1 — Offline deterministic QA (start now; no live credentials)
-
-| # | Criterion | Evidence |
-|---|---|---|
-| Q1-1 | Runs on a pinned commit or tree (PR heads or the combined tree `1657fbeb…`). Results carry the label "Q1 offline – not production qualification" | head, tree and `git status` clean |
-| Q1-2 | **No network:** network namespace or firewall denies egress (for example `unshare -rn`) | command line + exit code |
-| Q1-3 | **No credentials:** env cleared (`env -i`). No `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `GITHUB_TOKEN`; a dummy value only where the config schema demands one | env dump with values redacted |
-| Q1-4 | Isolated Git config: empty `HOME`, `GIT_CONFIG_NOSYSTEM=1`, absolute `GIT_EXECUTABLE_PATH` | env |
-| Q1-5 | `npm ci --ignore-scripts`, then lint, build and `npm test` all exit 0. Skips must be listed, and no SHA-1-gate test may be skipped | counts per suite |
-| Q1-6 | Providers are **fake and injected** (`createTasks` `ResponsesClient`; Knights `registry`). No module-level real client is reached (with Q1-2, a network call would fail the test) | test list |
-| Q1-7 | Fixtures: SHA-256 repositories (object chain, bounds, selection, egress), **plus** fake-Git SHA-1 negative tests (R012 §10) once the gate exists, plus one real DC Git ≥ 2.50 SHA-1 positive test where available | test names |
-| Q1-8 | Negative security tests present and passing: secret path exclusions, oversize, FIFO, junction or symlink, replace refs, damaged objects, zero provider calls on rejection, DRY_RUN linked-PR zero-mutation (#294) | test names |
-| Q1-9 | Determinism: two consecutive runs give identical pass, fail and skip counts and identical snapshot manifests for the same fixture | diff of outputs |
-
-**Status:** met today for #294, #296 and the combined tree on Q1-1 to Q1-6, Q1-8 and Q1-9 counts. **[TESTED in R016]** Q1-7 SHA-1 gate tests do not exist yet. Q1 needs no merge.
-
-### Q2 — Isolated staging QA (no production GitHub mutations)
-
-| # | Criterion | Why |
-|---|---|---|
-| Q2-1 | **E-1:** never run `main` at `cb97f93` with a real provider key. **[SOURCE]** On `main`, `runOnce` zips the working tree (excludes only `.git`, `node_modules`, `dist`, `build`, `.env*`, so `.npmrc`, keys and `credentials.json` would be included) and uploads it to OpenAI Files (`purpose: 'assistants'`) **regardless of DRY_RUN**. Q2 runs only a ref containing #296 (OD-3 ZIP removal) | Raw ZIP exposure on `main` |
-| Q2-2 | **E-2:** if any real repository content reaches a live provider, the SHA-1 gate (C) must be present, or only SHA-256 fixtures are used | §2 |
-| Q2-3 | **M-1, primary control:** the only GitHub token present is a fine-grained token scoped to **one throwaway sandbox repository**. No token can write to `RocketDelivery2/github-copilot-jackhammer-service` or any production repository | Credential isolation outranks flags |
-| Q2-4 | **M-2:** the sandbox repository contains no `auto-merge`, `safe-automerge` or Dependabot workflows, or Actions is disabled there | No workflow-driven merges |
-| Q2-5 | **D-1:** `DRY_RUN` must be set to the literal `true`, and the run log must show `Dry run: true` at startup before any GitHub call. **[TESTED]** today `""`, `flase`, `on`, `TRUE ` and `false` all parse to `false`. Until JH-SAFE-001 lands, the start script must refuse anything except `DRY_RUN=true` | Malformed DRY_RUN fails open |
-| Q2-6 | **D-2:** expect, and accept only in the sandbox, that `ensureLabels()` creates labels even in DRY_RUN **[SOURCE]**. Any other write observed in the sandbox audit log during a DRY_RUN pass fails Q2 | Known unguarded mutation |
-| Q2-7 | **T-1:** no model-generated issue is assigned to Copilot or any agent. `AUTO_ASSIGN_COPILOT` and autopilot flags are off. Issue #297 admission is not yet implemented, so all model output stays in the sandbox and is reviewed by a human | Task admission gap |
-| Q2-8 | **S-1:** every run records the snapshot `commitSha`, object format, Git path, `--build-options` output and coverage counts. The snapshot is `rev-parse HEAD`, not an externally expected SHA (R009 risk 6), so the operator confirms the expected SHA manually | Source identity |
-| Q2-9 | Provider budget cap and per-run token limit set. A kill switch (stop the process) is documented | Cost / runaway |
-| Q2-10 | The sandbox repository's audit log (Settings → Audit log, or the events API) is exported after each run and diffed against the expected writes | Detect unauthorized mutations |
-
-### Q3 — Authorized live provider and GitHub integration (human merges)
-
-All of Q2-1, Q2-2 and Q2-8 to Q2-10, plus:
-
-| # | Criterion |
+| File | Kind |
 |---|---|
-| Q3-1 | `main` contains **#296 with the SHA-1 gate** (fresh exact-head review PASS) and **#294** (fresh exact-head review PASS) |
-| Q3-2 | **JH-SAFE-001** merged and reviewed: strict booleans where an unrecognized value is a startup error; `ensureLabels` guarded by DRY_RUN; merges pinned with `sha`; draft, fork, unknown-mergeability and base-mismatch refusal; verified merge response; branch-owner check before delete |
-| Q3-3 | **Issue #297** admission merged and reviewed: no model-originated issue write or assignment without operator approval (R005 A1–A12) |
-| Q3-4 | Branch-protection checklist items 1–9 and 11–13 applied, with evidence recorded manually (§3.3 item 14) |
-| Q3-5 | **P-1 (operator-recorded provenance):** for the configured `GIT_EXECUTABLE_PATH`, record the Windows Authenticode signer (Git for Windows), covering both `cmd\git.exe` and `mingw64\bin\git.exe` if the launcher is used, or the Linux package name, version and `dpkg --verify` / `rpm -V` result, plus the binary's SHA-256 |
-| Q3-6 | Automation flags `FULL_AUTOPILOT`, `AUTO_APPROVE_PR` and `AUTO_MERGE_PR` are **false**. All merges are done by a human |
-| Q3-7 | Token scope: a fine-grained token limited to the target repository with the minimum permissions (issues, pull-requests read/write; contents read). No admin |
+| `.github/workflows/offline-qa.yml` | New CI workflow |
+| `scripts/offline-network-guard.mjs` (+ `.test.mjs`) | Test infrastructure |
+| `scripts/run-offline-qa.mjs` | Test runner and manifest writer |
+| `src/qa/offline-acceptance.test.ts` | Test only |
+| `package.json` | Adds the `qa:offline` script, nothing else |
+| `README.md` | Documentation |
 
-### Q4 — Unattended automation (not approved; separate future decision)
+- **No production source file changes.** Nothing under `src/` outside `src/qa/*.test.ts`. No dependency or lockfile changes.
+- **Scope verdict:** within Q1. No production behavior changes.
 
-All of Q3, plus:
+### 2.2 Test evidence
 
-| # | Criterion |
-|---|---|
-| Q4-1 | **Exact-head PR authorization:** each merge request carries an expected head SHA, and GitHub's merge is called with `sha=<expected>`. Any head change since the last review or check evaluation means refuse |
-| Q4-2 | **Verified merge outcome:** after merging, re-read the PR and `main`, confirm `merged: true`, `merge_commit_sha` present, `main` contains it, and the merged tree equals the evaluated tree. Otherwise quarantine |
-| Q4-3 | Independent reviewer identity: Jackhammer's token cannot satisfy the required review. Enforce admins on (checklist item 10) |
-| Q4-4 | **P-2:** automated external Git TCB provenance (Option A-class), enforced before any SHA-1 or SHA-256 read |
-| Q4-5 | Plane 2: snapshot commit bound to an externally expected SHA from the authenticated GitHub API |
-| Q4-6 | WAL and idempotency, retry, circuit breaker and quarantine, self-modification approval (Jackhammer changing its own repository), task-type allowlists, VERIFIED-evidence authority. Each is merged as its own reviewed workstream |
-| Q4-7 | Repository auto-merge re-enabled only after Q4-1 to Q4-6, by explicit operator decision |
+| Check | Result | Tag |
+|---|---|---|
+| CI at exact head | `offline-qa (ubuntu-latest)` and `offline-qa (windows-latest)` success; `test-and-build` ×2, CodeQL and Analyze success | [TESTED via check-runs API] |
+| Local `qa:offline`, network available | `success: true`, 107/107, 8/8 scenarios, 0 unexpected network attempts, 8 expected blocked probes, 12 fake provider calls, all gates true | [TESTED] |
+| Local `qa:offline` in a network namespace with no network | Identical result | [TESTED] |
+| Repeatability | The two manifests are **byte-identical** apart from `platform` | [TESTED] |
+| `npm test` (full) | 533/533 pass, 0 skipped. Lint 0 | [TESTED] |
+| Windows | CI only. PR body reports a Windows Node 26.5 local run (REPORTED, not verified) | [TESTED CI] / UNVERIFIED local |
+
+**Tests passed ≠ isolation guaranteed.** The results above show that the code paths these 8 files exercise made **no call through the instrumented Node network APIs**. They do **not** show that the lane cannot reach the network. See §2.3.
+
+### 2.3 Network guard: what it actually guarantees
+
+**Mechanism [SOURCE]:**
+- The guard is loaded with `NODE_OPTIONS=--import=<guard>` into the test-runner child and every Node descendant that inherits that environment.
+- It replaces these with throwing blockers: `fetch`, `http`/`https` `request` and `get`, `http2.connect`, `tls.connect`, `dgram.createSocket`, `dns.*` and `dns.promises.*`, and `WebSocket`.
+- It wraps `net.connect`, `net.createConnection` and `net.Socket.prototype.connect`, allowing only local IPC paths.
+
+**Bypass probes [TESTED]:**
+- I loaded the guard exactly as the runner does, then tried to connect to `127.0.0.1:9`.
+- A result of `ECONNREFUSED` means the OS connect really happened, so the guard did not intercept it. `ERR_OFFLINE_QA_NETWORK_BLOCKED` means the guard intercepted it.
+
+| Path | Result | Reaches the OS network stack? |
+|---|---|---|
+| Child `node` inheriting the environment | `ERR_OFFLINE_QA_NETWORK_BLOCKED` | No |
+| Child `node` with `env: {}` | `ECONNREFUSED` | **Yes, bypass** |
+| Non-Node child (`bash /dev/tcp`) | Connection refused by the OS | **Yes, bypass** |
+| `worker_threads.Worker` (eval) | `ECONNREFUSED` | **Yes, bypass (in-process)** |
+| `process.binding('tcp_wrap')` | Raw `TCP` handle constructed, `connect` available | **Yes, bypass path exists** |
+| `net.connect({ path: '/any/unix.sock' })` | Allowed by design | Local only, but a Unix socket can front a proxy. The lane saw 32 local IPC connections from test-runner and `tsx` IPC |
+
+**Guarantee [ASSURANCE]:** Node-level code in the 8 listed test files and their imports cannot use the **patched** Node APIs to reach the network without the attempt being blocked and counted.
+
+**Not guaranteed:**
+- Child processes with a scrubbed environment, or non-Node child processes. One test (`adapter.test.ts`, "keeps command-runner conversion behavior intact") does spawn `node -e`, which inherits the environment and therefore the guard.
+- Worker threads.
+- Deprecated raw bindings.
+- Native addons.
+- Unix-socket proxies.
+- CI bootstrap: checkout, `setup-node` and `npm ci` run online, as the README says.
+
+The PR's own `unqualifiedAreas` and README disclose the native-code, unpatched-transport and bootstrap limits honestly. **They do not name worker threads or `process.binding`, which are plain in-process JavaScript paths.**
+
+**Mitigating facts [SOURCE]:**
+- The runner's child environment contains only `PATH`, `NODE_ENV`, `NODE_OPTIONS`, the metrics path and the temp variables. No provider or GitHub credentials reach the tests. Even a bypassed connection could not authenticate to a real provider or to GitHub.
+- None of the 8 files imports `src/index.ts`, `src/openai.ts`'s module client, `src/github.ts`, or `repo.ts`. None uses workers.
+- **[DERIVED]** So the real exposure of today's lane is negligible. The defect is in what the manifest and README **claim**, not in what currently happens.
+
+### 2.4 Fake-provider isolation [SOURCE + TESTED]
+
+- Knights scenarios inject a `RoundOneRegistryLike` fake. The production `providerRegistry.get` is temporarily replaced with a counting thrower, and the manifest counts `productionRegistrySelections: 0`. Good. This works at the registry layer, so a direct import of a provider adapter would get past it. The network guard and the missing credentials are the second and third layers.
+- The automation scenarios use mock planner, Codex and Copilot ports with counters (4/5/1, asserted).
+- The invalid-charter scenario proves zero registry selections and zero adapter calls before validation fails.
+- `src/providers/providers.test.ts` uses injected clients, per the runner's scope note. I did not inspect every case in it (NOT PERFORMED).
+
+### 2.5 Secret canary and redaction [SOURCE]
+
+- The canary `sk-offline-canary-1234567890` is assembled from parts, so the literal does not sit in source.
+- The test asserts the Round One evidence packet does not contain the canary and that the OpenAI response shows `[REDACTED]`.
+- The runner prints only the JSON manifest. Raw child stdout and stderr are not printed, so failed test output (which could contain fixture text) is not echoed to CI logs; only test names are, in `failedAssertionIds`. Good.
+- **Gap (non-blocking):** no check that the canary is absent from the **manifest file and runner stdout**. The canary is checked only in the packet.
+
+### 2.6 Evidence manifest integrity and source binding [SOURCE]
+
+- **R-1 (required):** `githubWritesObserved` is initialized to `0` and **never incremented anywhere** (`src/qa/offline-acceptance.test.ts:52`, asserted at `:254`). The gate `noGitHubWritesInFixtures` therefore reduces to `noWritePortsExposed`. That value comes from a name regex (`/merge|publish|issue|github/i`) applied to the keys of three mock ports. The manifest's `githubMutationCounts` also reports literal `0`s for issue, approval, merge, closure and deletion. These figures look like observations but are constants.
+- **Source binding:**
+  - `sourceCommitSha` comes from `JACKHAMMER_QA_SOURCE_COMMIT_SHA` when set, otherwise `HEAD`. It is only checked to be **an ancestor of** the checked-out commit. In `pull_request` CI the checked-out commit is the merge ref, and the manifest records it separately as `checkedOutCommitSha`, which is good.
+  - Any ancestor, including old `main`, would pass the `sourceCommitResolved` gate. The tested **tree** is not recorded.
+  - Today's base equals `main`, so tree(merge) = tree(head) **[DERIVED]**, and the binding is correct for this run.
+  - **N-2 (non-blocking):** add `testedTreeSha` (`HEAD^{tree}`), and mark `sourceCommitSha` as tree-equal or ancestor-only.
+- **Clean-worktree gate:** a real before/after `git status --porcelain` check **[TESTED]**. It also correctly flagged my symlinked `node_modules` until I excluded it locally.
+- **Persistence:** the manifest is written to the OS temp directory and printed. CI does not upload it as an artifact and nothing hashes it, so its only durable copy is the job log.
+- **N-3 (non-blocking):** upload it as an artifact with a SHA-256 recorded in the step summary.
+
+### 2.7 Determinism [TESTED]
+
+- Fixed clocks and run IDs.
+- Repeat-run equality is asserted inside the test and confirmed across my two separate runs (identical manifests).
+- No `Math.random` or `Date.now` in the QA test file **[SOURCE]**.
+
+### 2.8 Windows and Linux differences [SOURCE]
+
+- The guard's IPC allowance is OS-specific: Windows allows `\\.\pipe\` and `\\?\pipe\`; POSIX allows **any** absolute path or abstract socket (`\0…`).
+- POSIX is therefore looser: any Unix-domain socket is allowed.
+- Both CI jobs pass. No platform-skipped tests (`skipped: 0` is a gate).
+
+### 2.9 Production provider or GitHub write paths
+
+None are invoked **[SOURCE + DERIVED]**:
+- No imports of `index.ts`, `github.ts` or the OpenAI module client.
+- No credentials in the environment.
+- The registry thrower count is 0.
+
+### 2.10 CI workflow permissions [SOURCE]
+
+- Trigger is `pull_request`, not `pull_request_target`, plus `workflow_dispatch`.
+- Workflow- and job-level `permissions: contents: read`.
+- No secrets referenced. 15-minute timeout.
+- `fetch-depth: 0` is needed for ancestry checks.
+- `actions/checkout@v4` and `actions/setup-node@v4` are tag-pinned, not SHA-pinned. That matches existing repository convention; non-blocking N-4.
+- **No unintended permissions.**
+
+### 2.11 PR310_SECURITY_VERDICT
+
+**CHANGES_REQUESTED at `f1c862a99e00eb64d2147355f1cf312be3f13bb0`.** Minimal corrections:
+
+- **R-1:** Make GitHub-write evidence truthful. Either:
+  - (a) wire a counting recorder into each GitHub-write-capable port the fixtures could reach and count real invocations, or
+  - (b) remove `githubWritesObserved` and `githubMutationCounts` from the metrics and manifest, rename the gate to `noGitHubWritePortsExposed`, and state that writes are excluded by construction, not observed.
+
+  Option (b) is smaller and acceptable.
+- **R-2:** Close or disclose the in-process bypasses. Either:
+  - (a) in the guard, replace `worker_threads.Worker` with a blocker and make `process.binding` / `process._linkedBinding` throw for `tcp_wrap`, `udp_wrap`, `pipe_wrap`, `tls_wrap`, `cares_wrap` and `js_stream`, adding these to the guard self-test and negative probes, or
+  - (b) at minimum, list "worker threads, `process.binding` raw handles, child processes started with a scrubbed environment, and non-Node child processes" in `unqualifiedAreas` and the README.
+
+  Option (a) is preferred and is about 15 lines.
+
+Everything else is PASS-quality. After R-1 and R-2, a re-review should only need the delta.
+
+**Non-blocking items:**
+- N-1: canary absence check on manifest and stdout.
+- N-2: `testedTreeSha`.
+- N-3: manifest artifact plus hash.
+- N-4: SHA-pin actions.
+- N-5: run the Linux CI job under an OS network namespace or container (`--network none`) after `npm ci`, which would give a real OS-level Q1-2 guarantee. Runner user-namespace availability is UNKNOWN.
 
 ---
 
-## 5. Merge sequence (Part 4)
+## 3. Part B — Release security decisions
 
-Confirmed against the refreshed refs (unchanged). The overlap is `src/index.ts` only. It merges cleanly both ways, and the combined tree is green. **[TESTED R016]**
+### 3.1 Self-report gate versus R011 [ASSURANCE statements, precisely scoped]
 
-1. **H-1** Christopher confirms C+D (§2.3).
-2. Fresh exact-head review of **#294 @ `c5b8dfb`**. It is unreviewed because R003 covered `d54e8cf`.
-3. **H-2** Christopher merges #294 (merge commit or squash). No rebase.
-4. Copilot adds the gate, its tests and docs to #296 as **new commits on `2f1b4ba`**. No rebase.
-5. Fresh exact-head review of the new #296 head, plus a **combined-tree check**: `git merge-tree --write-tree <main after #294> <new #296 head>`, then lint, build and tests on that tree. Record the tree hash.
-6. **H-3** Christopher merges #296. If "Update branch" is required (it will be once checks are required with `strict`), the reviewer confirms that the update commit's tree equals the step-5 tree. That is a mechanical check, not a re-review.
-7. **H-4** Christopher applies the branch-protection checklist, adding `windows-repository-tests` only after step 6.
-8. **JH-SAFE-001**: its own branch from post-#296 `main`, its own PR, its own review. Not bundled with #294 or #296.
-9. **Issue #297**: its own PR after JH-SAFE-001 (shared config parser and write port per R005 O3). Not bundled.
+R011 asked for "provenance of a vetted collision-detecting Git build … from an operator-controlled, **independently verified trust source**." **The self-report gate is not that.** It is a weaker interim control. Christopher placed it at merge time on the R012 decision card, and R011's requirement moves to Q3 and Q4 (it is not removed).
+
+**The self-report gate DOES provide:**
+- **G-1:** For a SHA-1 repository, no `cat-file`, provider transmission or GitHub mutation happens unless the operator-chosen absolute Git executable (outside the repository, sanitized environment) prints exactly one `SHA-1: SHA1_DC` line from `git version --build-options`.
+- **G-2:** Builds that **honestly** report a non-detecting backend (OpenSSL, BLK or Apple) or that predate the field (Git < 2.50) are refused. That is fail-closed, deterministic and has no bypass.
+- **G-3:** **If** the binary truly is a SHA1DC build, every verified commit, tree and blob is hashed through it by `git hash-object`. An object matching a **known** collision-attack class makes Git exit non-zero, and #296 maps that to `OutboundContentError` before egress.
+- **G-4:** The check and its output are recordable run evidence. Recording them is a required acceptance item.
+
+**The self-report gate CANNOT provide:**
+- **N-1:** Cryptographic attestation. Nothing binds the printed string to the binary's origin, and a modified or malicious binary can print it.
+- **N-2:** An independent trust source. The claim comes from the very component it qualifies.
+- **N-3:** SHA-1 collision **resistance**. Unknown differential classes may evade SHA1DC.
+- **N-4:** Protection against swapping the binary between the check and later calls. Only OS path permissions mitigate that.
+- **N-5:** Binding of the Windows `cmd\git.exe` launcher to the `mingw64\bin\git.exe` it runs.
+- **N-6:** Repository identity (Plane 2). It does not prove the analyzed commit is the one GitHub or reviewers see.
+
+### 3.2 Independent Git-binary provenance required before Q3 (P-1, operator-recorded)
+
+Record the following in the Q3 activation evidence for the exact `GIT_EXECUTABLE_PATH`. Each item is a pass/fail line.
+
+**Windows (Git for Windows):**
+1. Resolve the real binary. For `cmd\git.exe`, the target is `<install>\mingw64\bin\git.exe`.
+2. Run `Get-AuthenticodeSignature` on **both** the launcher (if configured) and the real binary.
+   - Required: `Status = Valid`, and the signer certificate subject matches the Git for Windows publisher.
+   - The expected subject must be captured once from an installer whose SHA-256 matches the checksum published on the official Git for Windows GitHub release. It must not be taken from the binary under test (ASSUMPTION until first recorded).
+3. Record SHA-256 of both files, `git version`, and `--build-options`, which must contain `SHA-1: SHA1_DC`.
+4. ACL check: the service account cannot write to the install directory (`icacls`). No `Users:(M)` or `(F)`.
+
+**Linux:**
+1. Resolve the path: `readlink -f`.
+2. Find the owning package: `dpkg -S` (or `rpm -qf`).
+3. Run `dpkg --verify <pkg>` (or `rpm -V` plus `rpm -K` on the source package). It must produce no output.
+4. Confirm the package source's repository signing key is the distro's or an explicitly approved PPA's (`apt-cache policy git`; trusted keyring entry). Package version must be ≥ 2.50, and `--build-options` must contain `SHA-1: SHA1_DC`.
+5. Record SHA-256 of the binary.
+6. The binary and its directory are root-owned and not writable by the service user.
+
+**Both platforms:** operator name, UTC timestamp, host. Re-record after any Git update.
+
+At **Q4**, this becomes an automated pre-flight check that fails closed, run on every start and comparing against the recorded allowlist.
+
+### 3.3 Go/no-go acceptance conditions
+
+**(1) Human merge of PR #294**
+
+GO only if all of the following hold:
+- **(a)** A fresh independent exact-head review at `c5b8dfba…` returns PASS (Claude; Codex optional). R003 is stale.
+- **(b)** At merge time the head is still `c5b8dfb` and `main` is still `cb97f93` (or the combined-tree check below is redone).
+- **(c)** Exact-head CI is green: `test-and-build` ×2 and CodeQL (already green **[TESTED]**).
+- **(d)** Merge by squash or merge commit, with no rebase or force-push.
+- **(e)** Post-merge check: if `main` was unchanged, `git rev-parse main^{tree}` equals the #294 tree **`6afeaad9fa6afad4c14641d919f5fcdb23e466e8`**.
+- **(f)** Known residuals are accepted in writing and carried to JH-SAFE-001: `DRY_RUN` fails open on `""` and typos; `ensureLabels()` writes in DRY_RUN; the misleading "continuation posted" DRY_RUN log.
+
+NO-GO if the head changes without re-review.
+
+**(2) SHA-1 gate on PR #296**
+
+GO for merge only after all of the following:
+- **(a)** New commits on top of `2f1b4ba`, with no rebase, implementing R012 §6 exactly, including the CRLF rule, `non-collision-detecting-SHA-1:` ignored, a stable error and no bypass.
+- **(b)** The R012 §10 negative tests 1–11, with spies proving zero `cat-file`, provider and GitHub calls on every rejection.
+- **(c)** CI shows the real SHA-1 self-repository snapshot passing on Linux and Windows with a Git that reports `SHA1_DC`. If the runner's Git is older than 2.50, CI fails and Git is pinned; it never skips.
+- **(d)** `.env.example` and error text use G-/N- wording: "self-reported", "detects known collision-attack classes", "not collision resistant", "not an attestation".
+- **(e)** The run evidence or log records the `--build-options` output.
+- **(f)** A fresh exact-head review PASS.
+- **(g)** A combined-tree check against then-current `main` (merge-tree, then lint, build, test and `qa:offline` if #310 has merged).
+- **(h)** If GitHub requires "Update branch", the update commit's tree equals the tree tested in (g).
+
+**(3) Merge of PR #310**
+
+GO after all of the following:
+- **(a)** R-1 and R-2 are fixed as new commits.
+- **(b)** A delta re-review PASS.
+- **(c)** Both `offline-qa` jobs, `test-and-build` and CodeQL are green at the new head.
+- **(d)** The manifest from CI shows `success: true`, 0 skipped, 0 unexpected attempts, and the `sourceCommitSha` / `checkedOutCommitSha` pair is recorded.
+
+It is independent of #294 and #296: no overlapping files, clean merges **[TESTED]**. After it merges, add `offline-qa (ubuntu-latest)` and `offline-qa (windows-latest)` as required checks.
+
+**(4) Entering Q2 staging**
+
+GO only if all of the following hold:
+- **(a)** The run ref contains #296 **with** the SHA-1 gate. Running `main` at `cb97f93` with any real key is NO-GO because it uploads a raw working-tree ZIP to OpenAI Files even in DRY_RUN **[SOURCE, R017]**.
+- **(b)** The `qa:offline` lane passes on that exact ref.
+- **(c)** The only GitHub credential is a fine-grained token for one throwaway sandbox repository. No token can write to this repository.
+- **(d)** The sandbox has no auto-merge or Dependabot workflows, or Actions is off there.
+- **(e)** A launcher refuses to start unless `DRY_RUN` is exactly `true`. Until JH-SAFE-001 lands, this compensates for the fail-open parser.
+- **(f)** Model-generated issues are never assigned to agents (no #297 yet).
+- **(g)** The run records commit, object format, Git path, `--build-options` output and coverage counts.
+- **(h)** The provider budget cap is set.
+- **(i)** The sandbox audit log is diffed after each run. Only `ensureLabels` label creation is an accepted write.
+
+Q2 does **not** require P-1 provenance, branch-protection changes, JH-SAFE-001 or #297, because credential isolation is the primary control.
+
+**(5) Q3 and Q4 activation**
+
+**Q3** GO only if all of the following hold:
+- #296 (with the gate), #294 and #310 are merged with exact-head reviews.
+- JH-SAFE-001 is merged: strict booleans, `ensureLabels` guarded, `sha`-pinned merges, verified merge response, refusal on draft, fork, unknown mergeability or base mismatch.
+- #297 admission is merged.
+- The real branch-protection gaps (§4) are closed.
+- P-1 provenance (§3.2) is recorded.
+- `FULL_AUTOPILOT`, `AUTO_APPROVE_PR` and `AUTO_MERGE_PR` are all false.
+- The token is least-privilege.
+- Q2 has passed on the same ref.
+
+**Q4** is NOT approved. It requires all of Q3, plus:
+- Exact-head-pinned automated merges with **verified merge outcomes**: re-read the PR and `main`; `merged: true`; the merge commit is on `main`; the tree equals the evaluated tree.
+- An independent reviewer identity, with enforce-admins on.
+- Automated P-1.
+- Plane 2 expected-SHA binding.
+- WAL and idempotency, retry and quarantine, self-modification approval, allowlists and evidence authority, each merged as a separate reviewed workstream.
 
 ---
 
-## 6. Structured return
+## 4. Issue #94: the real operator settings [TESTED live API, R017 §3]
+
+**Audit limitation:**
+- `controls-audit.yml` uses `GITHUB_TOKEN` (`contents: read`), which cannot read branch protection.
+- `gh api … || true` keeps GitHub's error JSON on stdout, so every check reads as FAIL.
+- The report is therefore uninformative in both directions: it cannot show either drift or compliance.
+
+| Item | Live state | Needs Christopher? |
+|---|---|---|
+| Required approving reviews | 0 | **Yes.** Set to 1, and decide on admin bypass, because a sole maintainer cannot approve their own PR |
+| Required status checks | none (`contexts: []`) | **Yes.** Add `test-and-build` and `CodeQL` now. Add `windows-repository-tests` after #296 and `offline-qa (…)` ×2 after #310 |
+| Force pushes | allowed | **Yes.** Turn off |
+| Enforce admins | off | **Decision.** Keep off until a second reviewer exists; turn on for Q4 |
+| Dismiss stale approvals / require approval of the most recent push | off (not set) | **Yes.** Turn on to enforce exact-head approval |
+| Repository "Allow auto-merge" | **on** | **Yes.** Turn off until Q4 |
+| Actions "Allow GitHub Actions to create and approve pull requests" | UNKNOWN (the settings API is blocked to me) | **Check.** Turn off |
+| `pull_request_target` default block | enforced since 2026-12-02 | **No action.** Keep it |
+| Up-to-date branches (`strict`) | already **on** | No. The audit's FAIL is false |
+| Branch deletion | already **blocked** | No. The audit's FAIL is false |
+| controls-audit itself | blind | **Decision.** Retire it, or give it an admin-read fine-grained token as a secret |
+
+---
+
+## 5. Return fields
 
 ```
-SHA1DC_FINAL_VERDICT:
-  Adopt C+D. Merge-time: fail-closed self-report gate (Git >= 2.50, exact "SHA-1: SHA1_DC" from the
-  same resolved binary, before any object read/provider/GitHub call, no bypass; SHA-256 unchanged).
-  Production: external Git binary provenance (Q3 operator-recorded, Q4 automated, whole TCB).
-  B rejected (disables all GitHub-hosted repos). A rejected as a merge blocker (incoherent unless it
-  authenticates the whole binary, which is the production gate). SHA1DC = detection of known attack
-  classes, never collision resistance. OD-4 preserved; R011's independent-trust-source requirement moved
-  to Q3/Q4, not removed.
+PR310_REVIEWED_HEAD: f1c862a99e00eb64d2147355f1cf312be3f13bb0 (base cb97f9330c4a370630460a6191822fdadb14bc58)
 
-PR296_MERGE_RECOMMENDATION:
-  DO NOT MERGE 2f1b4ba. Mergeable after R012 §6 gate + §10 tests + honest docs as new commits (no rebase),
-  fresh exact-head review PASS, and combined-tree validation against post-#294 main. No signing needed.
+PR310_SECURITY_VERDICT: CHANGES_REQUESTED.
+  R-1 githubWritesObserved / githubMutationCounts are constants, never observed. Instrument them, or rename
+      to "no write ports exposed" and drop the counts.
+  R-2 Guard bypassed in-process by worker_threads and process.binding('tcp_wrap') [TESTED]. Block them,
+      or at minimum disclose them.
+  Otherwise sound: test-only, contents:read, pull_request trigger, no secrets, no production paths,
+  credential-free child env, deterministic (identical manifests), passes offline [TESTED].
+  Tests passed != OS-level isolation: the guard is Node API instrumentation, not a sandbox.
 
-BRANCH_PROTECTION_FINDINGS:
-  Real (repository settings): 0 required reviews; no required checks (so strict=true is ineffective);
-  force-push allowed; enforce_admins off; repo allow_auto_merge on.
-  False positives: "deletions allowed" and "up to date disabled" are wrong today.
-  Root cause of #94: controls-audit uses GITHUB_TOKEN (no administration read) and treats gh's
-  stdout error JSON as protection data, so it reports all six checks FAIL whatever the settings are
-  (missing access rights + workflow misconfiguration). No plan limitation found.
+Q1_RELEASE_BLOCKERS: #310 R-1, R-2. Q1 can still run today from the PR head as non-merged QA.
+  The lane does not cover snapshot/egress (repo.ts) code; those Q1 tests live in #296's suite.
 
-WORKFLOW_STARTUP_FAILURE_FINDINGS:
-  33 startup_failure runs (safe-automerge, dependabot-auto-merge, dependabot-auto-approve; 11 each)
-  since 2026-12-03 = GitHub default pull_request_target block for public repos, enforced 2026-12-02
-  (run annotations + GitHub Docs). Not a repo bug. QA impact: none. Merge security: positive (removes
-  label-gated --auto merge paths). Recommend keeping the block. auto-merge.yml (pull_request) still
-  runs and remains a live approve/merge path. controls-audit is noise until fixed. Review bots = noise.
+SHA1_GATE_DISPOSITION: NOT LANDED (#296 still 2f1b4ba). Merge-time requirement = self-report gate
+  (G-1..G-4), explicitly NOT R011's independently verified trust source (N-1..N-6). P-1 operator-recorded
+  Authenticode/package provenance before Q3; automated before Q4.
 
-Q1_ACCEPTANCE: §4 Q1-1..Q1-9. No credentials, no network, fake providers, pinned head, isolated Git
-  config, SHA-256 fixtures + fake-Git SHA-1 negatives. Met today except the SHA-1 gate tests
-  (the gate doesn't exist yet). No merge required.
+Q2_Q3_Q4_GATES: §3.3 (4) and (5). Q2 = #296-with-gate ref + qa:offline green + sandbox-only token +
+  DRY_RUN=true launcher + no agent assignment + audit-log diff. Q3 = all merges + JH-SAFE-001 + #297 +
+  branch protection + P-1. Q4 = not approved; sha-pinned merges with verified outcomes + independent
+  reviewer + automated P-1 + Plane 2 + the separate workstreams.
 
-Q2_ACCEPTANCE: §4 Q2-1..Q2-10. Never run main's ZIP upload path with a real key; sandbox-scoped token
-  only; DRY_RUN must be the literal "true" (current parser fails open); ensureLabels write accepted
-  only in sandbox; no agent assignment (no #297 yet); record commit/format/Git build/coverage; audit-log diff.
+PR294_MERGE_REVIEW_REQUIREMENTS: fresh exact-head review PASS at c5b8dfb; head/main unchanged at merge;
+  CI green; no rebase; post-merge main^{tree} == 6afeaad9fa6afad4c14641d919f5fcdb23e466e8 if main
+  unchanged; written acceptance that DRY_RUN fail-open and ensureLabels move to JH-SAFE-001.
 
-Q3_ACCEPTANCE: §4 Q3-1..Q3-7. #296(gate)+#294 merged, JH-SAFE-001 and #297 merged, branch
-  protection applied, operator-recorded Git provenance, autopilot flags false, least-privilege token.
+STATUS_COMMIT: see §6.
 
-Q4_ACCEPTANCE: §4 Q4-1..Q4-7. sha-pinned merges, verified merge outcome with tree equality,
-  independent reviewer, automated Git TCB provenance, Plane 2 expected-SHA binding, WAL/retry/
-  quarantine/self-modification/allowlist/evidence workstreams. NOT APPROVED.
-
-MERGE_SEQUENCE: §5. Review #294@c5b8dfb -> merge #294 -> gate commits on #296 -> review + combined-tree
-  check -> merge #296 (tree-equality if updated) -> branch protection (+windows check) ->
-  JH-SAFE-001 (separate PR) -> #297 (separate PR).
-
-HUMAN_DECISIONS:
-  H-1 confirm C+D; H-2 merge #294 after review; H-3 merge #296 after gate + review;
-  H-4 apply the §3.3 checklist, including the sole-maintainer approval/bypass choice;
-  H-5 keep the pull_request_target block (recommended) and turn off repo auto-merge;
-  H-6 fix controls-audit with an admin-read secret token, or retire it;
-  H-7 create the Q2 sandbox repo and scoped token.
-
-BLOCKING_SECURITY_ITEMS:
-  B1 SHA-1 gate missing in #296 (merge blocker).
-  B2 #294 head unreviewed (merge blocker).
-  B3 main uploads a raw working-tree ZIP to OpenAI regardless of DRY_RUN (blocks any live-key run of main; fixed by #296).
-  B4 DRY_RUN fails open on malformed input + ensureLabels writes in DRY_RUN (Q3 blocker; JH-SAFE-001).
-  B5 no task admission (Q3 blocker; #297).
-  B6 branch protection enforces nothing; repo auto-merge on; auto-merge.yml live (Q3 blocker; operator).
-  B7 no external Git provenance (Q3 operator-recorded / Q4 automated).
-
-NONBLOCKING_ITEMS:
-  controls-audit false positives; review-bot comment noise; #294 DRY_RUN log says "continuation posted"
-  when nothing was posted; snapshot omits core files and README (R009 risks 2-3); Windows cmd\git.exe
-  launcher not covered in CI; optional core.sha1dcBackend=c pin; command-runner bare names (separate
-  workstream); GitHub SHA-256 hosting status UNKNOWN.
-
-NEXT_COMMANDER_ACTION:
-  Send Claude (Codex optional) a fresh exact-head review of PR #294 at c5b8dfba, and in parallel
-  authorize Copilot to implement the R012 §6/§10 SHA-1 gate on the existing PR #296 branch (new commits, no rebase).
+NEXT_COMMANDER_ACTION: (1) Assign Claude the exact-head review of #294 @ c5b8dfb. (2) In parallel,
+  assign #310 R-1/R-2 fixes (new commits) and the #296 SHA-1 gate (new commits on 2f1b4ba).
+  (3) Christopher applies the §4 settings marked "Yes".
 ```
 
----
+## 6. Status publication
+
+- **Branch:** `jh-agent-report-claude`, newly created as an **orphan** branch. It holds only `agent-reports/claude/**` and contains no source and no workflow files, so pushes to it trigger no Actions workflows [DERIVED from GitHub's rule that push workflows come from the pushed commit].
+- **Commit 1 (R017 backfill):** `a5a2053d65485e1fe63b93062c335126d6a57c47`.
+- **Commit 2 (this R018 report):** the commit that adds this file. Its SHA is reported in the thread reply.
+- There was no force-push, and nothing was written to `main` or any other branch.
 
 ## 7. Evidence classification
 
-**VERIFIED / [TESTED]**
-- Refs; repository and branch-protection settings.
-- Issue #94 content and report history.
-- `gh api` writes error JSON to stdout.
-- 33 `startup_failure` runs, their workflows, dates and annotation text.
-- Last successful `safe-automerge` run time; workflow and `main` last-change dates.
-- GitHub Docs default-policy text and the 2026-12-02 enforcement date.
-- Check-run names on PR heads.
-- DRY_RUN parser probe and the R016 test, build and lint results.
+**[TESTED]**
+- Refs and PR metadata.
+- Check runs at `f1c862a`.
+- `qa:offline` local, online and offline, with identical manifests.
+- `npm test` 533/533 and lint at `f1c862a`.
+- Triple merge tree `4fbb79b2…`: qa:offline 107/107 and 593 tests offline.
+- The guard bypass probes.
+- Branch-protection API state (from R017; refs unchanged).
 
 **[SOURCE]**
-- `controls-audit.yml` logic.
-- `main` ZIP upload path (`src/index.ts`, `src/repo.ts:62-75`, `src/openai.ts:55-58`).
-- `ensureLabels` unguarded.
-- R009 and R012 text; OD-4 text.
+- The #310 diff.
+- The constant `githubWritesObserved`.
+- Source-binding logic.
+- Workflow permissions.
+- The `main` ZIP-upload path.
 
-**DERIVED**
-- The audit's blindness mechanism (GITHUB_TOKEN lacks administration).
-- Security effect of the `pull_request_target` block.
-- A-vs-C coherence argument.
-- Sole-maintainer approval constraint.
-- No plan limitation.
+**[DERIVED]**
+- Negligible current exposure despite the bypasses.
+- Tree(merge) = tree(head) for the current base.
 
-**ASSURANCE (not tests)**
-- What Option C guarantees (§2.2): self-reported backend detection of known collision classes under a trusted binary.
-- What Option A would guarantee.
+**[ASSURANCE]**
+- G-1 to G-4 and the guard's scoped guarantee.
 
 **ASSUMPTION**
-- Codex's text matches the Commander and user summaries (it is not on GitHub).
+- The Git for Windows signer subject is to be captured from a checksum-verified installer.
 
 **UNKNOWN**
-- CI runner Git versions.
-- Actions log contents (they need sign-in).
-- Whether an Actions event policy is configured anywhere (the settings API is blocked by this session's proxy).
-- GitHub SHA-256 hosting status.
+- Actions "create and approve PRs" setting.
+- Runner user-namespace support.
+- Local Windows reproduction.
 
 **NOT PERFORMED**
-- Any settings change, comment, review, approval, merge, push or provider call.
-- A full review of #294 at `c5b8dfb`.
-- Reading Actions logs (sign-in required).
-- A Windows probe.
-
-## Sources
-- [GitHub Docs: Securely using pull_request_target, "Default policy for pull_request_target"](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)
-- Run annotations: [safe-automerge #158](https://github.com/RocketDelivery2/github-copilot-jackhammer-service/actions/runs/47270093608), [dependabot-auto-merge #206](https://github.com/RocketDelivery2/github-copilot-jackhammer-service/actions/runs/47270094848)
-- [Issue #94](https://github.com/RocketDelivery2/github-copilot-jackhammer-service/issues/94)
-- [SHA-1 collision detection on GitHub.com (2017)](https://github.blog/2017-03-20-sha-1-collision-detection-on-github-com/)
-- JH-R012, JH-R016, and JH-R009 in `reviews/`
+- A full read of `providers.test.ts` and `automation*.test.ts`.
+- The #294 exact-head review.
+- Any merge, approval, review submission, comment, settings change or provider call.
