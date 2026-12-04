@@ -59,7 +59,9 @@ copilot_prompt=Publish nothing live.
 
 Repository id and snapshot SHA are inside the preimage and must also equal the approval fields. A mismatch returns `BINDING_MISMATCH` before any lock, list, reservation, or create. The approver id string must equal the expected operator id. That is an attribution check, not a GitHub-signed user proof.
 
-History reads use `creatorLogin`, 1-based `page`, and `perPage: 100`. The query type has no `since` field. GitHub's `since` parameter filters `updated_at`, so it cannot prove a complete created-issue scan. If `hasNext` is still true when the page budget is spent, the result is `RECONCILE_INCOMPLETE` and create is not called. Publisher markers that are duplicated or incomplete return `RECONCILE_AMBIGUOUS`. Two publisher issues for the same fingerprint or the same nonce return `APPROVAL_FORKED`. Issues by other creators are ignored, so a planted body cannot suppress the scan.
+History reads use `creatorLogin`, 1-based `page`, and `perPage: 100`. The query type has no `since` field. GitHub's `since` parameter filters `updated_at`, so it cannot prove a complete created-issue scan. If `hasNext` is still true when the page budget is spent, the result is `RECONCILE_INCOMPLETE` and create is not called. Publisher markers that are duplicated or incomplete return `RECONCILE_AMBIGUOUS`. A publisher issue is `ALREADY_PUBLISHED` only when its repository, snapshot, fingerprint, and nonce all match the approval. A partial overlap, including the same nonce with a different fingerprint, the same fingerprint with a different nonce, or either of those with a different snapshot, returns `BINDING_CONFLICT` and does not create. Two publisher issues that fully match the same approval return `APPROVAL_FORKED`. Issues by other creators are ignored, so a planted body cannot suppress the scan.
+
+A create response is stored as `published` only after the post-create scan is complete and is either clear or a full match. An incomplete or ambiguous post-create scan stores `ambiguous` and returns `MANUAL_RESOLUTION_REQUIRED`. A later call sees that hold and does not create again.
 
 A nonce is inserted as `reserved` before create. A second call does not create again:
 
@@ -68,7 +70,9 @@ A nonce is inserted as `reserved` before create. A second call does not create a
 | `published` | `ALREADY_PUBLISHED` | no |
 | `definite_failure` | `DEFINITE_CREATE_FAILURE` | no |
 | `reserved`, `ambiguous`, `manual_hold` | `MANUAL_RESOLUTION_REQUIRED` | no |
-| same nonce, different fingerprint | `APPROVAL_REPLAY` | no |
+| same nonce, different fingerprint in the reservation store | `APPROVAL_REPLAY` | no |
+
+A history marker with that same split is not a reservation hit. It returns `BINDING_CONFLICT` before a reservation is written.
 
 Definite create failure is only HTTP 400, 401, 403, 404, or 422. A 500, a timeout, or a thrown create becomes `ambiguous`. `resolveReservationManually` records `found_issue` or `confirmed_absent` as `manual_hold` and has no create port. The hold still blocks a later admit.
 
@@ -126,15 +130,18 @@ Shared multi-host or unattended publication needs all of the following, and none
 
 ## Mock results observed in this run
 
-Commands, in order, after the type fix:
+Reviewed head before this correction: `66ded2422f714b7148c54b62dbe46e64f1b07111`. Main was still `cb97f9330c4a370630460a6191822fdadb14bc58`.
 
+Commands, in order, after the binding-conflict and post-create hold corrections:
+
+- `node --import tsx --test src/task-admission/admit.test.ts` — 25 passed, 0 failed
 - `npm run build` — exit 0
 - `npm run lint` — exit 0 (`tsc -p tsconfig.json --noEmit`)
-- `npm test` — 546 passed, 0 failed, 0 skipped
+- `npm test` — 551 passed, 0 failed, 0 skipped
 
-The admission file contributes 20 tests: fingerprint and repository/snapshot binding, nonce reservation and cross-fingerprint replay, lock contention, incomplete pagination, a later-page history match, definite 422 versus ambiguous timeout, a 500 mislabeled as definite, crash-after-reserve manual hold, thrown create, multi-host fork, shared-reservation suppression, the unapproved coordination comparison, dry-run, disabled mock publish, batch denial, missing label, and ambiguous markers.
+The admission file contributes 25 tests. The five added for this correction cover same nonce with a different fingerprint, same fingerprint with a different nonce, both of those with a different snapshot, an incomplete post-create scan, and an ambiguous post-create scan. Each second call stays on the unresolved hold and does not create again.
 
-No GitHub issue was created. No pull request in the pinned set was edited, merged, or approved. The tests call in-memory ports only.
+No GitHub issue was created. PR #311 was not edited. The tests call in-memory ports only. The exact head that contains this correction is named in the draft PR after the commit.
 
 ## Remaining risks
 

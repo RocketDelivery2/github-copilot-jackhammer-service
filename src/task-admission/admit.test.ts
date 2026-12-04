@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   admitOffline,
+  assessPublisherIssues,
   canonicalFingerprintPreimage,
   compareCoordinationProposals,
   parseAdmissionMarkers,
@@ -268,6 +269,83 @@ describe('pagination', () => {
   });
 });
 
+describe('marker binding', () => {
+  function conflictingIssue(markers: {
+    taskFingerprint: string;
+    nonce: string;
+    repositoryId: string;
+    sourceCommitSha: string;
+  }) {
+    const fake = ports();
+    fake.history.pages = [{
+      issues: [{
+        number: 11,
+        creatorLogin: 'publisher',
+        body: renderAdmissionBody(markers),
+        createdAt: '2026-12-04T00:00:00.000Z',
+      }],
+      hasNext: false,
+    }];
+    return fake;
+  }
+
+  it('rejects the same nonce with a different fingerprint', () => {
+    const current = input();
+    const fake = conflictingIssue({
+      taskFingerprint: 'a'.repeat(64),
+      nonce: current.approval.nonce,
+      repositoryId: REPOSITORY_ID,
+      sourceCommitSha: SNAPSHOT,
+    });
+    const result = admitOffline(current, fake);
+    assert.equal(result.code, 'BINDING_CONFLICT');
+    assert.notEqual(result.code, 'ALREADY_PUBLISHED');
+    assert.equal(fake.create.calls.length, 0);
+    assert.equal(fake.reservations.size(), 0);
+  });
+
+  it('rejects the same fingerprint with a different nonce', () => {
+    const current = input();
+    const fake = conflictingIssue({
+      taskFingerprint: current.approval.taskFingerprint,
+      nonce: 'other-nonce',
+      repositoryId: REPOSITORY_ID,
+      sourceCommitSha: SNAPSHOT,
+    });
+    const result = admitOffline(current, fake);
+    assert.equal(result.code, 'BINDING_CONFLICT');
+    assert.equal(fake.create.calls.length, 0);
+  });
+
+  it('rejects the same nonce or fingerprint when the snapshot marker differs', () => {
+    const current = input();
+    const otherSnapshot = 'dddddddddddddddddddddddddddddddddddddddd';
+    const sameNonce = conflictingIssue({
+      taskFingerprint: current.approval.taskFingerprint,
+      nonce: current.approval.nonce,
+      repositoryId: REPOSITORY_ID,
+      sourceCommitSha: otherSnapshot,
+    });
+    const sameFingerprint = conflictingIssue({
+      taskFingerprint: current.approval.taskFingerprint,
+      nonce: 'other-nonce',
+      repositoryId: REPOSITORY_ID,
+      sourceCommitSha: otherSnapshot,
+    });
+
+    assert.equal(admitOffline(current, sameNonce).code, 'BINDING_CONFLICT');
+    assert.equal(admitOffline(current, sameFingerprint).code, 'BINDING_CONFLICT');
+    assert.equal(sameNonce.create.calls.length, 0);
+    assert.equal(sameFingerprint.create.calls.length, 0);
+    assert.equal(assessPublisherIssues(sameNonce.history.pages[0].issues, 'publisher', {
+      repositoryId: REPOSITORY_ID,
+      sourceCommitSha: SNAPSHOT,
+      taskFingerprint: current.approval.taskFingerprint,
+      nonce: current.approval.nonce,
+    }).kind, 'binding_conflict');
+  });
+});
+
 describe('create outcomes', () => {
   it('records a definite 422 failure and does not retry it', () => {
     const fake = ports();
@@ -331,6 +409,57 @@ describe('crash after create', () => {
     assert.equal(after.detail, 'manual_hold');
     assert.equal(fake.create.calls.length, 0);
     assert.equal(fake.reservations.get('nonce-1')?.issueNumber, 77);
+  });
+
+  it('keeps a post-create incomplete scan unresolved and does not create again', () => {
+    let reads = 0;
+    const history: IssueHistoryPort = {
+      listPage() {
+        reads += 1;
+        if (reads === 2 || reads === 3) return { issues: [], hasNext: true };
+        return { issues: [], hasNext: false };
+      },
+    };
+    const fake = ports();
+    const first = admitOffline(input(), { ...fake, history });
+    const second = admitOffline(input(), { ...fake, history });
+
+    assert.equal(first.code, 'MANUAL_RESOLUTION_REQUIRED');
+    assert.equal(first.detail, 'post_create_history_incomplete');
+    assert.equal(fake.reservations.get('nonce-1')?.state, 'ambiguous');
+    assert.equal(second.code, 'MANUAL_RESOLUTION_REQUIRED');
+    assert.equal(second.detail, 'ambiguous');
+    assert.equal(fake.create.calls.length, 1);
+  });
+
+  it('keeps a post-create ambiguous scan unresolved and does not create again', () => {
+    let reads = 0;
+    const history: IssueHistoryPort = {
+      listPage() {
+        reads += 1;
+        if (reads === 2) {
+          return {
+            issues: [{
+              number: 9,
+              creatorLogin: 'publisher',
+              body: '<!-- jackhammer-admission:v1\nQueue fingerprint: abc\nQueue fingerprint: def\n-->',
+              createdAt: '2026-12-04T00:00:00.000Z',
+            }],
+            hasNext: false,
+          };
+        }
+        return { issues: [], hasNext: false };
+      },
+    };
+    const fake = ports();
+    const first = admitOffline(input(), { ...fake, history });
+    const second = admitOffline(input(), { ...fake, history });
+
+    assert.equal(first.code, 'MANUAL_RESOLUTION_REQUIRED');
+    assert.equal(first.detail, 'post_create_history_ambiguous');
+    assert.equal(fake.reservations.get('nonce-1')?.state, 'ambiguous');
+    assert.equal(second.code, 'MANUAL_RESOLUTION_REQUIRED');
+    assert.equal(fake.create.calls.length, 1);
   });
 
   it('keeps a thrown create on the ambiguous hold', () => {

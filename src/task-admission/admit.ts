@@ -1,7 +1,7 @@
 import { compareCoordinationProposals } from './coordination.js';
 import { taskFingerprint } from './fingerprint.js';
 import { renderAdmissionBody } from './markers.js';
-import { assessPublisherIssues, readPublisherHistory } from './reconcile.js';
+import { assessPublisherIssues, readPublisherHistory, type ExpectedPublication } from './reconcile.js';
 import type {
   AdmitInput,
   AdmitPorts,
@@ -42,12 +42,17 @@ export function admitOffline(input: AdmitInput, ports: AdmitPorts): AdmitResult 
   try {
     const scanned = readPublisherHistory(ports.history, input.publisherLogin, input.maxReconcilePages);
     if (scanned.incomplete) return { code: 'RECONCILE_INCOMPLETE' };
-    const assessment = assessPublisherIssues(scanned.issues, input.publisherLogin, {
+    const expected = {
       repositoryId: input.repositoryId,
+      sourceCommitSha: input.snapshotCommitSha,
       taskFingerprint: fingerprint,
       nonce: input.approval.nonce,
-    });
+    };
+    const assessment = assessPublisherIssues(scanned.issues, input.publisherLogin, expected);
     if (assessment.kind === 'ambiguous') return { code: 'RECONCILE_AMBIGUOUS' };
+    if (assessment.kind === 'binding_conflict') {
+      return { code: 'BINDING_CONFLICT', detail: 'history_marker_conflict', issueNumber: assessment.issueNumber };
+    }
     if (assessment.kind === 'fork') return { code: 'APPROVAL_FORKED' };
 
     const existing = ports.reservations.get(input.approval.nonce);
@@ -97,28 +102,40 @@ export function admitOffline(input: AdmitInput, ports: AdmitPorts): AdmitResult 
       return { code: 'AMBIGUOUS_CREATE', detail };
     }
 
-    ports.reservations.replace(reserved.nonce, {
-      ...reserved,
-      state: 'published',
-      issueNumber: created.number,
-    });
-
-    const after = readPublisherHistory(ports.history, input.publisherLogin, input.maxReconcilePages);
-    if (after.incomplete) {
-      return { code: 'MANUAL_RESOLUTION_REQUIRED', detail: 'post_create_history_incomplete', issueNumber: created.number };
-    }
-    const afterAssessment = assessPublisherIssues(after.issues, input.publisherLogin, {
-      repositoryId: input.repositoryId,
-      taskFingerprint: fingerprint,
-      nonce: input.approval.nonce,
-    });
-    if (afterAssessment.kind === 'fork' || afterAssessment.kind === 'ambiguous') {
-      return { code: 'APPROVAL_FORKED', issueNumber: created.number };
-    }
-    return { code: 'PUBLISHED', issueNumber: created.number };
+    return finishCreate(ports, reserved, created.number, input, expected);
   } finally {
     ports.lock.release(lockKey, input.hostId);
   }
+}
+
+function finishCreate(
+  ports: AdmitPorts,
+  reserved: Reservation,
+  issueNumber: number,
+  input: AdmitInput,
+  expected: ExpectedPublication,
+): AdmitResult {
+  const unresolved: Reservation = { ...reserved, issueNumber, state: 'ambiguous' };
+  const after = readPublisherHistory(ports.history, input.publisherLogin, input.maxReconcilePages);
+  if (after.incomplete) {
+    ports.reservations.replace(reserved.nonce, unresolved);
+    return { code: 'MANUAL_RESOLUTION_REQUIRED', detail: 'post_create_history_incomplete', issueNumber };
+  }
+  const afterAssessment = assessPublisherIssues(after.issues, input.publisherLogin, expected);
+  if (afterAssessment.kind === 'ambiguous') {
+    ports.reservations.replace(reserved.nonce, unresolved);
+    return { code: 'MANUAL_RESOLUTION_REQUIRED', detail: 'post_create_history_ambiguous', issueNumber };
+  }
+  if (afterAssessment.kind === 'binding_conflict') {
+    ports.reservations.replace(reserved.nonce, unresolved);
+    return { code: 'BINDING_CONFLICT', detail: 'post_create_history_conflict', issueNumber };
+  }
+  if (afterAssessment.kind === 'fork') {
+    ports.reservations.replace(reserved.nonce, unresolved);
+    return { code: 'APPROVAL_FORKED', detail: 'post_create_history_fork', issueNumber };
+  }
+  ports.reservations.replace(reserved.nonce, { ...reserved, issueNumber, state: 'published' });
+  return { code: 'PUBLISHED', issueNumber };
 }
 
 /**
