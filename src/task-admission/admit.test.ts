@@ -344,6 +344,95 @@ describe('marker binding', () => {
       nonce: current.approval.nonce,
     }).kind, 'binding_conflict');
   });
+
+  it('admits a new task when prior publisher history shares only the repository and snapshot', () => {
+    const current = input();
+    const priorFingerprint = 'b'.repeat(64);
+    assert.notEqual(priorFingerprint, current.approval.taskFingerprint);
+    const unrelated = renderAdmissionBody({
+      taskFingerprint: priorFingerprint,
+      nonce: 'prior-nonce',
+      repositoryId: REPOSITORY_ID,
+      sourceCommitSha: SNAPSHOT,
+    });
+    const planted = renderAdmissionBody({
+      taskFingerprint: current.approval.taskFingerprint,
+      nonce: current.approval.nonce,
+      repositoryId: REPOSITORY_ID,
+      sourceCommitSha: SNAPSHOT,
+    });
+    const fake = ports();
+    fake.history.pages = [{
+      issues: [
+        {
+          number: 1,
+          creatorLogin: 'someone-else',
+          body: planted,
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+        {
+          number: 2,
+          creatorLogin: 'publisher',
+          body: 'ordinary publisher issue without admission markers',
+          createdAt: '2026-12-02T00:00:00.000Z',
+        },
+        {
+          number: 3,
+          creatorLogin: 'publisher',
+          body: unrelated,
+          createdAt: '2026-12-03T00:00:00.000Z',
+        },
+      ],
+      hasNext: false,
+    }];
+
+    const expected = {
+      repositoryId: REPOSITORY_ID,
+      sourceCommitSha: SNAPSHOT,
+      taskFingerprint: current.approval.taskFingerprint,
+      nonce: current.approval.nonce,
+    };
+    assert.equal(assessPublisherIssues(fake.history.pages[0].issues, 'publisher', expected).kind, 'clear');
+    assert.equal(assessPublisherIssues([{
+      number: 8,
+      creatorLogin: 'publisher',
+      body: renderAdmissionBody({
+        taskFingerprint: priorFingerprint,
+        nonce: 'prior-nonce',
+        repositoryId: REPOSITORY_ID,
+        sourceCommitSha: 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+      }),
+      createdAt: '2026-12-03T00:00:00.000Z',
+    }], 'publisher', expected).kind, 'clear');
+
+    const result = admitOffline(current, fake);
+    assert.equal(result.code, 'PUBLISHED');
+    assert.equal(result.issueNumber, 50);
+    assert.equal(fake.create.calls.length, 1);
+    assert.equal(fake.reservations.get('nonce-1')?.state, 'published');
+  });
+
+  it('rejects a matching nonce or fingerprint when the repository marker differs', () => {
+    const current = input();
+    const otherRepository = '999';
+    const sameNonce = conflictingIssue({
+      taskFingerprint: 'c'.repeat(64),
+      nonce: current.approval.nonce,
+      repositoryId: otherRepository,
+      sourceCommitSha: 'dddddddddddddddddddddddddddddddddddddddd',
+    });
+    const sameFingerprint = conflictingIssue({
+      taskFingerprint: current.approval.taskFingerprint,
+      nonce: 'other-nonce',
+      repositoryId: otherRepository,
+      sourceCommitSha: SNAPSHOT,
+    });
+
+    assert.equal(admitOffline(current, sameNonce).code, 'BINDING_CONFLICT');
+    assert.equal(admitOffline(current, sameFingerprint).code, 'BINDING_CONFLICT');
+    assert.equal(sameNonce.create.calls.length, 0);
+    assert.equal(sameFingerprint.create.calls.length, 0);
+  });
 });
 
 describe('create outcomes', () => {

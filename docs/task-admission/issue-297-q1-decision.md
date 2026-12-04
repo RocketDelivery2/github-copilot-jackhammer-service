@@ -59,7 +59,7 @@ copilot_prompt=Publish nothing live.
 
 Repository id and snapshot SHA are inside the preimage and must also equal the approval fields. A mismatch returns `BINDING_MISMATCH` before any lock, list, reservation, or create. The approver id string must equal the expected operator id. That is an attribution check, not a GitHub-signed user proof.
 
-History reads use `creatorLogin`, 1-based `page`, and `perPage: 100`. The query type has no `since` field. GitHub's `since` parameter filters `updated_at`, so it cannot prove a complete created-issue scan. If `hasNext` is still true when the page budget is spent, the result is `RECONCILE_INCOMPLETE` and create is not called. Publisher markers that are duplicated or incomplete return `RECONCILE_AMBIGUOUS`. A publisher issue is `ALREADY_PUBLISHED` only when its repository, snapshot, fingerprint, and nonce all match the approval. A partial overlap, including the same nonce with a different fingerprint, the same fingerprint with a different nonce, or either of those with a different snapshot, returns `BINDING_CONFLICT` and does not create. Two publisher issues that fully match the same approval return `APPROVAL_FORKED`. Issues by other creators are ignored, so a planted body cannot suppress the scan.
+History reads use `creatorLogin`, 1-based `page`, and `perPage: 100`. The query type has no `since` field. GitHub's `since` parameter filters `updated_at`, so it cannot prove a complete created-issue scan. If `hasNext` is still true when the page budget is spent, the result is `RECONCILE_INCOMPLETE` and create is not called. Publisher markers that are duplicated or incomplete return `RECONCILE_AMBIGUOUS`. A publisher issue is `ALREADY_PUBLISHED` only when its repository, snapshot, fingerprint, and nonce all match the approval. Fingerprint and nonce are the task identity. When both differ, the historical issue is unrelated even if the repository id or the snapshot SHA matches, and a later task in that repository can still be admitted. If either the fingerprint or the nonce matches and any of the four fields differ, the result is `BINDING_CONFLICT` and create is not called. That includes the same nonce with a different fingerprint, the same fingerprint with a different nonce, and either identity with a different snapshot or repository. Two publisher issues that fully match the same approval return `APPROVAL_FORKED`. Issues by other creators are ignored, so a planted body cannot suppress the scan.
 
 A create response is stored as `published` only after the post-create scan is complete and is either clear or a full match. An incomplete or ambiguous post-create scan stores `ambiguous` and returns `MANUAL_RESOLUTION_REQUIRED`. A later call sees that hold and does not create again.
 
@@ -130,16 +130,16 @@ Shared multi-host or unattended publication needs all of the following, and none
 
 ## Mock results observed in this run
 
-Reviewed head before this correction: `66ded2422f714b7148c54b62dbe46e64f1b07111`. Main was still `cb97f9330c4a370630460a6191822fdadb14bc58`.
+Reviewed head before the identity-scope correction: `09b27210759f1d4ceb5d498dc46b6fbe4c06f8f0`. Main was still `cb97f9330c4a370630460a6191822fdadb14bc58`.
 
-Commands, in order, after the binding-conflict and post-create hold corrections:
+Commands, in order, after treating a shared repository or snapshot as unrelated unless the fingerprint or nonce also matches:
 
-- `node --import tsx --test src/task-admission/admit.test.ts` — 25 passed, 0 failed
+- `node --import tsx --test src/task-admission/admit.test.ts` — 27 passed, 0 failed
 - `npm run build` — exit 0
 - `npm run lint` — exit 0 (`tsc -p tsconfig.json --noEmit`)
-- `npm test` — 551 passed, 0 failed, 0 skipped
+- `npm test` — 553 passed, 0 failed, 0 skipped
 
-The admission file contributes 25 tests. The five added for this correction cover same nonce with a different fingerprint, same fingerprint with a different nonce, both of those with a different snapshot, an incomplete post-create scan, and an ambiguous post-create scan. Each second call stays on the unresolved hold and does not create again.
+The admission file contributes 27 tests. The two added for this correction cover a complete publisher history that already contains an unrelated task in the same repository and snapshot, and a matching nonce or fingerprint whose repository marker differs. The earlier partial-identity, different-snapshot, post-create hold, and multi-host fork tests remain.
 
 No GitHub issue was created. PR #311 was not edited. The tests call in-memory ports only. The exact head that contains this correction is named in the draft PR after the commit.
 

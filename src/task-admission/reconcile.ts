@@ -40,7 +40,11 @@ export function readPublisherHistory(
  * Publisher-authored issues only. Other creators are ignored so a planted body
  * cannot suppress a publisher scan. Ambiguous publisher markers fail closed.
  * A full match requires repository, snapshot, fingerprint, and nonce together.
- * Any partial overlap is a binding conflict. Two full matches are a fork.
+ * Fingerprint and nonce are the task identity. When both differ, the issue is
+ * unrelated even if the repository id or snapshot SHA matches, so a later task
+ * in the same repository can still be admitted. When either identity matches,
+ * every other field must match or the result is a binding conflict. Two full
+ * matches are a fork.
  */
 export function assessPublisherIssues(
   issues: readonly ListedIssue[],
@@ -66,14 +70,11 @@ function publicationRelation(
   markers: ExpectedPublication,
   expected: ExpectedPublication,
 ): 'unrelated' | 'full' | 'conflict' {
-  const comparisons = [
-    markers.repositoryId === expected.repositoryId,
-    markers.sourceCommitSha === expected.sourceCommitSha,
-    markers.taskFingerprint === expected.taskFingerprint,
-    markers.nonce === expected.nonce,
-  ];
-  const sameCount = comparisons.filter(Boolean).length;
-  if (sameCount === 0) return 'unrelated';
-  if (sameCount === comparisons.length) return 'full';
+  const fingerprintMatches = markers.taskFingerprint === expected.taskFingerprint;
+  const nonceMatches = markers.nonce === expected.nonce;
+  if (!fingerprintMatches && !nonceMatches) return 'unrelated';
+  const repositoryMatches = markers.repositoryId === expected.repositoryId;
+  const snapshotMatches = markers.sourceCommitSha === expected.sourceCommitSha;
+  if (fingerprintMatches && nonceMatches && repositoryMatches && snapshotMatches) return 'full';
   return 'conflict';
 }
