@@ -61,6 +61,7 @@ async function resolveTestGitExecutable(): Promise<string> {
 process.env.GIT_EXECUTABLE_PATH = await resolveTestGitExecutable();
 process.env.OPENAI_API_KEY = 'test-only-openai-key';
 process.env.GITHUB_TOKEN = 'test-only-github-token';
+const requireWindowsRepoQualification = process.env.JACKHAMMER_REQUIRE_WINDOWS_REPO_TESTS === '1';
 
 describe('outbound repository safety', () => {
   const execFileAsync = promisify(execFile);
@@ -1142,6 +1143,7 @@ describe('outbound repository safety', () => {
 
   it('reads the selected commit blob despite a Windows working-tree junction replacement', async context => {
     if (process.platform !== 'win32') {
+      assert.equal(requireWindowsRepoQualification, false, 'Windows repository qualification must run on win32');
       context.skip('Windows-specific junction qualification');
       return;
     }
@@ -1161,6 +1163,7 @@ describe('outbound repository safety', () => {
         } catch (error) {
           if (typeof error === 'object' && error !== null && 'code' in error
             && (error.code === 'EPERM' || error.code === 'EACCES')) {
+            if (requireWindowsRepoQualification) throw error;
             context.skip('Windows junction creation requires privileges unavailable to this process');
             return;
           }
@@ -1179,6 +1182,7 @@ describe('outbound repository safety', () => {
 
   it('does not execute a checkout git.exe when simple-git or the snapshot reader invokes Git', async context => {
     if (process.platform !== 'win32') {
+      assert.equal(requireWindowsRepoQualification, false, 'Windows repository qualification must run on win32');
       context.skip('Windows-specific executable shadowing qualification');
       return;
     }

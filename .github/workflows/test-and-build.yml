@@ -41,3 +41,31 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+  windows-repository-tests:
+    name: windows-repository-tests
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Configure trusted Git executable
+        shell: pwsh
+        run: |
+          $git = Get-Command git.exe -CommandType Application -ErrorAction Stop
+          "GIT_EXECUTABLE_PATH=$($git.Source)" >> $env:GITHUB_ENV
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Windows repository tests
+        run: npm test
+        env:
+          JACKHAMMER_REQUIRE_WINDOWS_REPO_TESTS: '1'
