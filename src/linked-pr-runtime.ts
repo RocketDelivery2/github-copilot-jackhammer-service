@@ -158,11 +158,34 @@ export async function handleLinkedPR(
   }
 
   if (!dependencies.config.DRY_RUN && dependencies.automation.autoMerge && pr.mergeable !== false) {
-    await dependencies.mergePR(prNumber, dependencies.automation.mergeMethod);
+    // A thrown merge error propagates: no success is recorded and active work is kept.
+    const mergeResult: unknown = await dependencies.mergePR(prNumber, dependencies.automation.mergeMethod);
+    if (!isConfirmedMerge(mergeResult)) {
+      // Fail closed: no merged result, no issue close, no branch delete. The
+      // GitHub response message is untrusted and is deliberately not recorded.
+      console.log(`PR #${prNumber}: merge not confirmed; keeping active work.`);
+      dependencies.recordResult(
+        state,
+        active,
+        'error',
+        `Merge of PR #${prNumber} was not confirmed (merged !== true); active work kept.`,
+      );
+      return true;
+    }
     await dependencies.completeActiveWork(state, active, prNumber, pr.headRef);
     return false;
   }
 
   console.log(`PR #${prNumber}: checks pass, awaiting manual merge (FULL_AUTOPILOT/AUTO_MERGE_PR not enabled).`);
   return true;
+}
+
+/**
+ * True only for a merge result object whose `merged` field is exactly `true`.
+ * Missing, non-object, or non-boolean results are treated as not merged.
+ */
+export function isConfirmedMerge(result: unknown): boolean {
+  return typeof result === 'object'
+    && result !== null
+    && (result as { merged?: unknown }).merged === true;
 }
