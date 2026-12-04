@@ -381,6 +381,8 @@ test('limits publication to one report branch despite inherited mirror, tag, and
   const tagger = path.join(root, 'tagger');
   try {
     gitOk(root, ['clone', '--quiet', '--branch', 'main', remote, tagger]);
+    gitOk(tagger, ['config', 'user.name', 'Tag Fixture']);
+    gitOk(tagger, ['config', 'user.email', 'tag-fixture@example.com']);
     gitOk(tagger, ['tag', '-a', 'fixture-tag', '-m', 'fixture']);
     gitOk(tagger, ['push', 'origin', 'refs/tags/fixture-tag']);
     const before = git(remote, ['show-ref', '--heads', '--tags']);
