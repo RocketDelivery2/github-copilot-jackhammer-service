@@ -42,7 +42,6 @@ export type PublishAgentReportOptions = {
   taskId: string;
   reportUtf8: string;
   remoteUrl: string;
-  now?: Date;
   scratchDir: string;
   beforePush?: () => void;
 };
@@ -56,7 +55,6 @@ type GitResult = {
 export async function publishAgentReport(options: PublishAgentReportOptions): Promise<PublishResult> {
   const agent = options.agent;
   const branch = reportBranchName(agent);
-  const stamp = options.now ?? new Date();
   let fields;
   try {
     fields = parseAgentReport(options.reportUtf8, agent);
