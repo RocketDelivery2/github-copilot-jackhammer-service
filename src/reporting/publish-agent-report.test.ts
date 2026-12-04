@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -178,25 +178,27 @@ test('refuses to publish any GitHub token family and redacts tokens from git fai
   const { remote, cleanup } = await bareRemote();
   const scratch = await mkdtemp(path.join(tmpdir(), 'jh-report-tokens-'));
   try {
-    for (const prefix of ['gho', 'ghu', 'ghs', 'ghr']) {
+    for (const prefix of ['ghp', 'gho', 'ghu', 'ghs', 'ghr', 'github_pat']) {
       const token = `${prefix}_${'Ab1'.repeat(12)}`;
-      const leaked = report('grok', 'JH-TOKEN', '2026-12-04T06:14:00Z').replace('issue 297', token);
-      const rejected = await publishAgentReport({
-        agent: 'grok',
-        taskId: 'JH-TOKEN',
-        reportUtf8: leaked,
-        remoteUrl: remote,
-        scratchDir: path.join(scratch, prefix),
-      });
-      assert.equal(rejected.ok, false, prefix);
-      if (!rejected.ok) assert.equal(rejected.code, 'SANITIZATION_REJECTED', prefix);
-      assert.equal(JSON.stringify(rejected).includes(token), false, prefix);
+      for (const [index, embedded] of [`_${token}`, `letter${token}`].entries()) {
+        const leaked = report('grok', 'JH-TOKEN', '2026-12-04T06:14:00Z').replace('issue 297', embedded);
+        const rejected = await publishAgentReport({
+          agent: 'grok',
+          taskId: 'JH-TOKEN',
+          reportUtf8: leaked,
+          remoteUrl: remote,
+          scratchDir: path.join(scratch, `${prefix}-${index}`),
+        });
+        assert.equal(rejected.ok, false, `${prefix}-${index}`);
+        if (!rejected.ok) assert.equal(rejected.code, 'SANITIZATION_REJECTED', `${prefix}-${index}`);
+        assert.equal(JSON.stringify(rejected).includes(token), false, `${prefix}-${index}`);
+      }
     }
     const branches = spawnSync('git', ['branch', '--list', 'jh-agent-report-*'], { cwd: remote, encoding: 'utf8' });
     assert.equal(branches.stdout.trim(), '');
 
     const token = `ghs_${'Ab1'.repeat(12)}`;
-    const missingRemote = path.join(scratch, token, 'origin.git');
+    const missingRemote = path.join(scratch, `prefix_${token}`, 'origin.git');
     const failed = await publishAgentReport({
       agent: 'grok',
       taskId: 'JH-REDACT',
@@ -207,34 +209,38 @@ test('refuses to publish any GitHub token family and redacts tokens from git fai
     assert.equal(failed.ok, false);
     if (!failed.ok) assert.equal(failed.code, 'GIT_FAILED');
     assert.equal(JSON.stringify(failed).includes(token), false);
+    if (!failed.ok) assert.match(failed.message, /\[REDACTED\]/);
   } finally {
     await rm(scratch, { recursive: true, force: true });
     await cleanup();
   }
 });
 
-test('fails closed when the remote is not writable and redacts GitHub userinfo', async () => {
+test('fails closed when the remote rejects writes and redacts GitHub userinfo', async () => {
   const { remote, cleanup } = await bareRemote();
   const scratch = await mkdtemp(path.join(tmpdir(), 'jh-report-perm-'));
   try {
-    const { chmod } = await import('node:fs/promises');
+    const hookPath = path.join(remote, 'hooks', 'pre-receive');
+    await mkdir(path.dirname(hookPath), { recursive: true });
+    await writeFile(hookPath, '#!/bin/sh\necho "permission denied: simulated remote write restriction" >&2\nexit 1\n', 'utf8');
+    await chmod(hookPath, 0o755);
+
     const result = await publishAgentReport({
       agent: 'codex',
       taskId: 'CODEX-1',
       reportUtf8: report('codex', 'CODEX-1', '2026-12-04T06:13:00Z'),
       remoteUrl: remote,
       scratchDir: path.join(scratch, 'perm'),
-      beforePush: () => {
-        spawnSync('chmod', ['-R', 'a-w', remote]);
-      },
     });
     assert.equal(result.ok, false);
     if (!result.ok) assert.equal(result.code, 'WRITE_FORBIDDEN');
+    const published = spawnSync('git', ['--git-dir', remote, 'show-ref', '--verify', '--quiet', 'refs/heads/jh-agent-report-codex'], {
+      encoding: 'utf8',
+    });
+    assert.equal(published.status, 1, published.stderr || published.stdout);
     assert.equal(githubRepoSlug('https://x-access-token:supersecret@github.com/RocketDelivery2/github-copilot-jackhammer-service.git'),
       'RocketDelivery2/github-copilot-jackhammer-service');
-    await chmod(remote, 0o755);
   } finally {
-    spawnSync('chmod', ['-R', 'u+w', remote]);
     await rm(scratch, { recursive: true, force: true });
     await cleanup();
   }

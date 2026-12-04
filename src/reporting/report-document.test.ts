@@ -65,7 +65,7 @@ test('rejects invalid UTF-8 and redacts remote userinfo', () => {
 });
 
 // Token-shaped fixtures are assembled at runtime so no literal token appears in source.
-const GITHUB_TOKEN_PREFIXES = ['ghp', 'gho', 'ghu', 'ghs', 'ghr'] as const;
+const GITHUB_TOKEN_PREFIXES = ['ghp', 'gho', 'ghu', 'ghs', 'ghr', 'github_pat'] as const;
 
 function fakeGithubToken(prefix: string): string {
   return `${prefix}_${'Ab1'.repeat(12)}`;
@@ -74,27 +74,31 @@ function fakeGithubToken(prefix: string): string {
 test('rejects every GitHub token family in parse and render without echoing it', () => {
   for (const prefix of GITHUB_TOKEN_PREFIXES) {
     const token = fakeGithubToken(prefix);
-    assert.throws(() => parseAgentReport(renderUnsafe(`token ${token} here`), 'grok'), (error: unknown) => {
-      assert.ok(error instanceof ReportDocumentError, prefix);
-      assert.equal(error.code, 'SANITIZATION_REJECTED', prefix);
-      assert.equal(error.message.includes(token), false, prefix);
-      return true;
-    });
-    assert.throws(() => renderAgentReport(fields({ SOURCE_REFS: token })), (error: unknown) => {
-      assert.ok(error instanceof ReportDocumentError, prefix);
-      assert.equal(error.code, 'SANITIZATION_REJECTED', prefix);
-      assert.equal(error.message.includes(token), false, prefix);
-      return true;
-    });
+    for (const embedded of [`_${token}`, `letter${token}`]) {
+      assert.throws(() => parseAgentReport(renderUnsafe(`token ${embedded} here`), 'grok'), (error: unknown) => {
+        assert.ok(error instanceof ReportDocumentError, prefix);
+        assert.equal(error.code, 'SANITIZATION_REJECTED', prefix);
+        assert.equal(error.message.includes(token), false, prefix);
+        return true;
+      });
+      assert.throws(() => renderAgentReport(fields({ SOURCE_REFS: embedded })), (error: unknown) => {
+        assert.ok(error instanceof ReportDocumentError, prefix);
+        assert.equal(error.code, 'SANITIZATION_REJECTED', prefix);
+        assert.equal(error.message.includes(token), false, prefix);
+        return true;
+      });
+    }
   }
 });
 
 test('redacts every GitHub token family from untrusted text', () => {
   for (const prefix of GITHUB_TOKEN_PREFIXES) {
     const token = fakeGithubToken(prefix);
-    const redacted = redactUntrustedText(`fatal: could not use ${token} for push`);
-    assert.equal(redacted.includes(token), false, prefix);
-    assert.equal(redacted.includes('[REDACTED]'), true, prefix);
+    for (const embedded of [`_${token}`, `letter${token}`]) {
+      const redacted = redactUntrustedText(`fatal: could not use ${embedded} for push`);
+      assert.equal(redacted.includes(token), false, prefix);
+      assert.equal(redacted.includes('[REDACTED]'), true, prefix);
+    }
   }
 });
 
