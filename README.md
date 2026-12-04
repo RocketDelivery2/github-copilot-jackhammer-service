@@ -98,21 +98,28 @@ Node test runner with deterministic fake provider adapters and mock planner,
 Codex, and Copilot ports. It does not invoke the production CLI or expose
 production GitHub mutation ports.
 
-The command writes a sanitized JSON manifest outside the repository in the
-operating system's temporary directory and prints its path. It records the
-exact source commit, fixture version, platform and Node version, per-scenario
-pass/fail/skip results, provider and GitHub mutation counts, plus error and
-recovery outcomes. A passing manifest requires a clean working tree before and
-after the test run so the reported source commit identifies the tested source.
-Expected network-denial probes and local test-runner IPC are counted separately
-from unexpected outbound attempts.
+The command writes a sanitized JSON manifest to a newly created directory in
+the operating system's temporary directory and prints its path. Schema version
+3 records the exact source commit, fixture version, platform and Node version,
+per-scenario pass/fail/skip results, explicit fake-fixture provider counts, plus
+error and recovery outcomes. It records process-wide real-provider and GitHub
+write totals as unmeasured (`null`); the fixture assertion only verifies that
+its injected port object contains the expected planner, Codex, and Copilot
+ports. A passing manifest requires a clean working tree before and after the
+test run so the reported source commit identifies the tested source. Expected
+network-denial probes and local test-runner IPC are counted separately from
+unexpected outbound attempts.
 
 CI runs the same lane on `ubuntu-latest` and `windows-latest` with read-only
 repository permissions. Dependency installation and CI bootstrap require
 network access before tests start. During QA, instrumented Node fetch,
-HTTP(S)/HTTP2, DNS, TCP/TLS and UDP entry points are blocked; local IPC is
-permitted. This is not an OS-level network sandbox and does not qualify
-production provider/GitHub integration or arbitrary native/unpatched transports.
+HTTP(S)/HTTP2, DNS module and resolver instance methods (including promise
+resolvers), TCP/TLS and UDP entry points are blocked. Worker thread creation is
+disabled in the QA process because an independent isolate is outside the
+instrumented boundary. Local IPC is permitted. The guard does not cover direct
+`process.binding()` calls, native addons, or arbitrary native child processes;
+it is not an OS-level network sandbox and does not qualify production
+provider/GitHub integration or arbitrary native/unpatched transports.
 
 ## Environment variables
 

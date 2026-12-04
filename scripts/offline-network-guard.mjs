@@ -5,6 +5,7 @@ import http2 from 'node:http2';
 import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
+import workerThreads from 'node:worker_threads';
 import { syncBuiltinESMExports } from 'node:module';
 
 const guardSymbol = Symbol.for('jackhammer.offline-qa.network-guard');
@@ -150,7 +151,7 @@ createSocketBlocker(net, 'createConnection', 'net.createConnection');
 createSocketBlocker(net.Socket.prototype, 'connect', 'net.Socket.connect');
 replaceFunction(tls, 'connect', 'tls.connect');
 replaceFunction(dgram, 'createSocket', 'dgram.createSocket');
-for (const method of [
+const dnsQueryMethods = [
   'lookup',
   'lookupService',
   'resolve',
@@ -165,13 +166,43 @@ for (const method of [
   'resolvePtr',
   'resolveSoa',
   'resolveSrv',
+  'resolveTlsa',
   'resolveTxt',
   'reverse',
-]) {
+];
+
+const resolverPrototypes = [
+  { target: dns.Resolver?.prototype, prefix: 'dns.Resolver' },
+  { target: dns.promises.Resolver?.prototype, prefix: 'dns.promises.Resolver' },
+];
+
+for (const method of dnsQueryMethods) {
   replaceFunction(dns, method, `dns.${method}`);
   replaceFunction(dns.promises, method, `dns.promises.${method}`);
+  for (const { target, prefix } of resolverPrototypes) {
+    if (target) {
+      replaceFunction(target, method, `${prefix}.${method}`);
+    }
+  }
 }
 replaceFunction(globalThis, 'WebSocket', 'WebSocket');
+
+const workerDescriptor = Object.getOwnPropertyDescriptor(workerThreads, 'Worker');
+if (workerDescriptor && typeof workerDescriptor.value === 'function') {
+  class OfflineQaWorker {
+    constructor() {
+      const error = new Error('Worker threads are disabled during offline QA.');
+      error.code = 'ERR_OFFLINE_QA_WORKER_THREADS_BLOCKED';
+      throw error;
+    }
+  }
+
+  Object.defineProperty(workerThreads, 'Worker', {
+    ...workerDescriptor,
+    value: OfflineQaWorker,
+  });
+}
+
 syncBuiltinESMExports();
 
 export function isBlockedNetworkFunction(value) {

@@ -39,7 +39,7 @@ const SCENARIO_IDS = [
 type ScenarioStatus = 'passed' | 'failed' | 'skipped';
 
 const metrics = {
-  fixtureVersion: 2,
+  fixtureVersion: 3,
   fakeProviderCalls: 0,
   providerRequestsObserved: 0,
   requestBoundsViolations: 0,
@@ -49,7 +49,6 @@ const metrics = {
   mockPlannerCalls: 0,
   mockCodexCalls: 0,
   mockCopilotCalls: 0,
-  githubWritesObserved: 0,
   noWritePortsExposed: false,
   providerHumanDecisionPending: false,
   scenarioOutcomes: Object.fromEntries(SCENARIO_IDS.map((id) => [id, 'skipped' as ScenarioStatus])),
@@ -215,10 +214,11 @@ scenarioTest('automation-manual-gate-no-write-authority', 'fake provider proposa
     },
   };
   const ports: AutomationPorts = { planner, codex, copilot };
-  const writePortKeys = Object.keys(ports.planner)
-    .concat(Object.keys(ports.codex), Object.keys(ports.copilot))
-    .filter((key) => /merge|publish|issue|github/i.test(key));
-  metrics.noWritePortsExposed = writePortKeys.length === 0;
+  assert.deepEqual(Object.keys(ports).sort(), ['codex', 'copilot', 'planner']);
+  assert.deepEqual(Object.keys(ports.planner), ['planNextWorkPackets']);
+  assert.deepEqual(Object.keys(ports.codex), ['execute']);
+  assert.deepEqual(Object.keys(ports.copilot), ['execute']);
+  metrics.noWritePortsExposed = true;
 
   const state = await initializeAutomationRun(
     {
@@ -251,7 +251,6 @@ scenarioTest('automation-manual-gate-no-write-authority', 'fake provider proposa
   assert.deepEqual(completed.completedWorkItemIds, ['offline-codex-001', 'offline-copilot-001']);
   assert.equal(metrics.mockCodexCalls, 1);
   assert.equal(metrics.mockCopilotCalls, 1);
-  assert.equal(metrics.githubWritesObserved, 0);
   assert.equal(metrics.noWritePortsExposed, true);
 });
 

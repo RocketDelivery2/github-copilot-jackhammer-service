@@ -24,6 +24,35 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify checkout has no persisted credentials (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if git config --local --name-only --get-regexp '^http\..*\.extraheader$' >/dev/null 2>&1; then
+            echo 'Checkout unexpectedly persisted an HTTP credential header.' >&2
+            exit 1
+          else
+            status=$?
+            if [ "$status" -ne 1 ]; then
+              echo 'Unable to verify checkout credential configuration.' >&2
+              exit "$status"
+            fi
+          fi
+
+      - name: Verify checkout has no persisted credentials (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $credentialKeys = git config --local --name-only --get-regexp '^http\..*\.extraheader$' 2>$null
+          $gitExitCode = $LASTEXITCODE
+          if ($gitExitCode -eq 0 -or $credentialKeys) {
+            throw 'Checkout unexpectedly persisted an HTTP credential header.'
+          }
+          if ($gitExitCode -ne 1) {
+            throw 'Unable to verify checkout credential configuration.'
+          }
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4

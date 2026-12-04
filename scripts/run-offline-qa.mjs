@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, mkdtemp, open, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -7,8 +8,8 @@ import { pathToFileURL } from 'node:url';
 
 const ROOT_DIR = process.cwd();
 const SUITE_NAME = 'jackhammer-offline-qa';
-const FIXTURE_VERSION = 2;
-const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
+const FIXTURE_VERSION = 3;
+export const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
 const FIXTURE_SCENARIO_IDS = [
   'knights-success-determinism-redaction',
   'knights-partial-failure-isolation',
@@ -18,7 +19,11 @@ const FIXTURE_SCENARIO_IDS = [
   'automation-manual-gate-no-write-authority',
   'automation-idempotent-retry-recovery',
 ];
-const REQUIRED_SCENARIO_IDS = [...FIXTURE_SCENARIO_IDS, 'network-negative-probes'];
+const REQUIRED_SCENARIO_IDS = [
+  ...FIXTURE_SCENARIO_IDS,
+  'network-negative-probes',
+  'worker-thread-creation-blocked',
+];
 const TEST_FILES = [
   'src/qa/offline-acceptance.test.ts',
   'src/knights/round-one.test.ts',
@@ -28,6 +33,7 @@ const TEST_FILES = [
   'src/automation/mock-safety.test.ts',
   'src/orchestration/adapter.test.ts',
   'scripts/offline-network-guard.test.mjs',
+  'scripts/run-offline-qa.test.mjs',
 ];
 
 const METRIC_FIELDS = [
@@ -41,7 +47,6 @@ const METRIC_FIELDS = [
   'mockPlannerCalls',
   'mockCodexCalls',
   'mockCopilotCalls',
-  'githubWritesObserved',
 ];
 
 async function main() {
@@ -55,142 +60,34 @@ async function main() {
 
   try {
     const childResult = await runTests(childEnvironment);
-    let metrics = null;
+    let rawMetrics = null;
     try {
-      metrics = projectMetrics(JSON.parse(await readFile(metricsPath, 'utf8')));
+      rawMetrics = JSON.parse(await readFile(metricsPath, 'utf8'));
     } catch {
-      metrics = null;
+      rawMetrics = null;
     }
 
     const repositoryShaAfter = readRepositorySha();
     const sourceCommitAfter = resolveSourceCommit(repositoryShaAfter);
     const worktreeCleanAfter = isWorktreeClean();
-    const worktreeClean = worktreeCleanBefore && worktreeCleanAfter;
-    const output = `${childResult.stdout}\n${childResult.stderr}`;
-    const network = readNetworkMarkers(output);
-    const totals = readTestTotals(childResult.stdout);
-    const scenarios = REQUIRED_SCENARIO_IDS.map((id) => ({
-      id,
-      outcome: metrics?.scenarioOutcomes[id] ?? network.scenarioOutcomes[id] ?? 'skipped',
-    }));
-    const scenarioTotals = {
-      passed: scenarios.filter((scenario) => scenario.outcome === 'passed').length,
-      failed: scenarios.filter((scenario) => scenario.outcome === 'failed').length,
-      skipped: scenarios.filter((scenario) => scenario.outcome === 'skipped').length,
-    };
-    const failedAssertionIds = readFailedAssertionIds(childResult.stdout);
-    if (totals.failed > 0 && failedAssertionIds.length === 0) {
-      failedAssertionIds.push('offline-qa:test-runner-failure');
-    }
-
-    const gates = {
-      testSuitePassed: childResult.code === 0
-        && totals.failed === 0
-        && totals.cancelled === 0
-        && totals.skipped === 0,
-      requiredScenariosPassed: scenarioTotals.passed === REQUIRED_SCENARIO_IDS.length,
-      sourceCommitResolved: sourceCommit.valid,
-      sourceShaStable: repositorySha === repositoryShaAfter
-        && sourceCommit.sha === sourceCommitAfter.sha
-        && sourceCommit.valid
-        && sourceCommitAfter.valid,
-      sourceWorktreeClean: worktreeClean,
-      networkGuardProbePassed: network.guardProbesBlocked > 0,
-      noUnexpectedNetworkAttempts:
-        network.unexpectedAttemptsObserved === 0 && network.expectedBlockedAttemptsMatched,
-      fixtureMetricsAvailable: metrics !== null,
-      noProductionProviderRegistrySelection: metrics?.productionRegistrySelections === 0,
-      expectedFakeProviderCallsObserved: metrics?.fakeProviderCalls === 12,
-      providerRequestsBounded: metrics?.providerRequestsObserved === 12
-        && metrics?.requestBoundsViolations === 0,
-      invalidCharterBlockedBeforeProviderInvocation:
-        metrics?.invalidCharterRegistrySelections === 0 && metrics?.invalidCharterAdapterCalls === 0,
-      noGitHubWritesInFixtures:
-        metrics?.githubWritesObserved === 0 && metrics?.noWritePortsExposed === true,
-      fakeProviderOutputRemainsUnapproved: metrics?.providerHumanDecisionPending === true,
-      mockAutomationExecuted: metrics?.mockPlannerCalls === 4
-        && metrics?.mockCodexCalls === 5
-        && metrics?.mockCopilotCalls === 1,
-      providerErrorsNormalized: metrics?.errorOutcomes?.partialFailureNormalized === true
-        && metrics?.errorOutcomes?.timeoutNormalized === true
-        && metrics?.errorOutcomes?.adapterExceptionNormalized === true
-        && metrics?.errorOutcomes?.partialHealthyProviderResultsPreserved === true
-        && metrics?.errorOutcomes?.healthyProviderPreservedAfterErrors === true,
-      retryRecoveryVerified: metrics?.recoveryOutcomes?.transientFailureObserved === true
-        && metrics?.recoveryOutcomes?.retryAttempts === 2
-        && metrics?.recoveryOutcomes?.retrySucceeded === true
-        && metrics?.recoveryOutcomes?.replayDidNotRepeat === true
-        && metrics?.recoveryOutcomes?.completedWorkItems === 1,
-    };
-
-    const realProviderCallsObserved = metrics !== null
-      && metrics.productionRegistrySelections === 0
-      && network.unexpectedAttemptsObserved === 0
-      ? 0
-      : null;
-    const report = {
-      schemaVersion: 2,
-      suiteName: SUITE_NAME,
-      fixtureVersion: FIXTURE_VERSION,
-      sourceCommitSha: sourceCommit.sha,
-      sourceCommitResolutionError: sourceCommit.errorCode,
-      checkedOutCommitSha: repositorySha,
+    const report = buildReport({
+      childResult,
+      rawMetrics,
       repositorySha,
-      platform: {
-        os: process.platform,
-        architecture: process.arch,
-        nodeVersion: process.version,
-      },
-      worktreeClean,
-      worktreeState: {
-        cleanBeforeTest: worktreeCleanBefore,
-        cleanAfterTest: worktreeCleanAfter,
-      },
-      totals,
-      scenarioTotals,
-      scenarios,
-      failedAssertionIds,
-      network,
-      providerCalls: {
-        fakeFixtureInvocations: metrics?.fakeProviderCalls ?? null,
-        requestsObserved: metrics?.providerRequestsObserved ?? null,
-        requestBoundsViolations: metrics?.requestBoundsViolations ?? null,
-        realProviderCallsObserved,
-        productionRegistrySelections: metrics?.productionRegistrySelections ?? null,
-        scope: 'Fake count covers the explicit QA fixtures; provider unit tests use injected clients, and no provider credentials are passed to the test process.',
-      },
-      githubWritesObserved: metrics?.githubWritesObserved ?? null,
-      githubMutationCounts: {
-        issuePublication: 0,
-        pullRequestApproval: 0,
-        pullRequestMerge: 0,
-        issueClosure: 0,
-        branchDeletion: 0,
-        observedTotal: metrics?.githubWritesObserved ?? null,
-        scope: 'No GitHub mutation ports are exposed to the offline fixtures.',
-      },
-      automationCalls: {
-        mockPlanner: metrics?.mockPlannerCalls ?? null,
-        mockCodex: metrics?.mockCodexCalls ?? null,
-        mockCopilot: metrics?.mockCopilotCalls ?? null,
-      },
-      errorOutcomes: metrics?.errorOutcomes ?? null,
-      recoveryOutcomes: metrics?.recoveryOutcomes ?? null,
-      gates,
-      success: Object.values(gates).every(Boolean),
-      qualification: 'Mock/local acceptance only; no production provider or GitHub integration is exercised.',
-      unqualifiedAreas: [
-        'Production provider integration and credentials are not exercised.',
-        'Production GitHub reads, writes, and issue automation are not exercised.',
-        'The network guard instruments Node fetch, HTTP(S)/HTTP2, DNS, TCP/TLS/UDP APIs and permits local IPC; it is not an OS-level sandbox for arbitrary native code or unpatched transports.',
-        'GitHub Actions checkout, Node setup, and npm ci use normal runner network access before the offline test process starts.',
-      ],
-    };
+      repositoryShaAfter,
+      sourceCommit,
+      sourceCommitAfter,
+      worktreeCleanBefore,
+      worktreeCleanAfter,
+    });
 
-    const reportDirectory = path.join(os.tmpdir(), SUITE_NAME);
+    const reportDirectory = await mkdtemp(path.join(os.tmpdir(), `${SUITE_NAME}-report-`));
+    const directoryStats = await lstat(reportDirectory);
+    if (!directoryStats.isDirectory() || directoryStats.isSymbolicLink()) {
+      throw new Error('Offline QA report directory is not a private directory.');
+    }
     const reportPath = path.join(reportDirectory, `report-${sourceCommit.sha ?? repositorySha}.json`);
-    await mkdir(reportDirectory, { recursive: true });
-    await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+    await writeReportFile(reportPath, report);
 
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     process.stdout.write(`QA_REPORT_PATH=${reportPath}\n`);
@@ -203,31 +100,154 @@ async function main() {
   }
 }
 
-function buildChildEnvironment(metricsPath, guardPath) {
+export function buildReport({
+  childResult,
+  rawMetrics,
+  repositorySha,
+  repositoryShaAfter,
+  sourceCommit,
+  sourceCommitAfter,
+  worktreeCleanBefore,
+  worktreeCleanAfter,
+  platform = process.platform,
+  architecture = process.arch,
+  nodeVersion = process.version,
+}) {
+  const metrics = projectMetrics(rawMetrics);
+  const worktreeClean = worktreeCleanBefore && worktreeCleanAfter;
+  const output = `${childResult.stdout}\n${childResult.stderr}`;
+  const network = readNetworkMarkers(output);
+  const totals = readTestTotals(childResult.stdout);
+  const scenarios = REQUIRED_SCENARIO_IDS.map((id) => ({
+    id,
+    outcome: metrics?.scenarioOutcomes[id] ?? network.scenarioOutcomes[id] ?? 'skipped',
+  }));
+  const scenarioTotals = {
+    passed: scenarios.filter((scenario) => scenario.outcome === 'passed').length,
+    failed: scenarios.filter((scenario) => scenario.outcome === 'failed').length,
+    skipped: scenarios.filter((scenario) => scenario.outcome === 'skipped').length,
+  };
+  const failedAssertionIds = readFailedAssertionIds(childResult.stdout);
+  if (totals.failed > 0 && failedAssertionIds.length === 0) {
+    failedAssertionIds.push('offline-qa:test-runner-failure');
+  }
+
+  const gates = {
+    testSuitePassed: childResult.code === 0
+      && totals.failed === 0
+      && totals.cancelled === 0
+      && totals.skipped === 0,
+    requiredScenariosPassed: scenarioTotals.passed === REQUIRED_SCENARIO_IDS.length,
+    sourceCommitResolved: sourceCommit.valid,
+    sourceShaStable: repositorySha === repositoryShaAfter
+      && sourceCommit.sha === sourceCommitAfter.sha
+      && sourceCommit.valid
+      && sourceCommitAfter.valid,
+    sourceWorktreeClean: worktreeClean,
+    networkGuardProbePassed: network.guardProbesBlocked > 0,
+    noUnexpectedNetworkAttempts:
+      network.unexpectedAttemptsObserved === 0 && network.expectedBlockedAttemptsMatched,
+    fixtureMetricsAvailable: metrics !== null,
+    noProductionProviderRegistrySelection: metrics?.productionRegistrySelections === 0,
+    expectedFakeProviderCallsObserved: metrics?.fakeProviderCalls === 12,
+    providerRequestsBounded: metrics?.providerRequestsObserved === 12
+      && metrics?.requestBoundsViolations === 0,
+    invalidCharterBlockedBeforeProviderInvocation:
+      metrics?.invalidCharterRegistrySelections === 0 && metrics?.invalidCharterAdapterCalls === 0,
+    noGitHubMutationAdaptersSupplied: metrics?.noWritePortsExposed === true,
+    fakeProviderOutputRemainsUnapproved: metrics?.providerHumanDecisionPending === true,
+    mockAutomationExecuted: metrics?.mockPlannerCalls === 4
+      && metrics?.mockCodexCalls === 5
+      && metrics?.mockCopilotCalls === 1,
+    providerErrorsNormalized: metrics?.errorOutcomes?.partialFailureNormalized === true
+      && metrics?.errorOutcomes?.timeoutNormalized === true
+      && metrics?.errorOutcomes?.adapterExceptionNormalized === true
+      && metrics?.errorOutcomes?.partialHealthyProviderResultsPreserved === true
+      && metrics?.errorOutcomes?.healthyProviderPreservedAfterErrors === true,
+    retryRecoveryVerified: metrics?.recoveryOutcomes?.transientFailureObserved === true
+      && metrics?.recoveryOutcomes?.retryAttempts === 2
+      && metrics?.recoveryOutcomes?.retrySucceeded === true
+      && metrics?.recoveryOutcomes?.replayDidNotRepeat === true
+      && metrics?.recoveryOutcomes?.completedWorkItems === 1,
+  };
+
+  return {
+    schemaVersion: 3,
+    suiteName: SUITE_NAME,
+    fixtureVersion: FIXTURE_VERSION,
+    sourceCommitSha: sourceCommit.sha,
+    sourceCommitResolutionError: sourceCommit.errorCode,
+    checkedOutCommitSha: repositorySha,
+    repositorySha,
+    platform: { os: platform, architecture, nodeVersion },
+    worktreeClean,
+    worktreeState: { cleanBeforeTest: worktreeCleanBefore, cleanAfterTest: worktreeCleanAfter },
+    totals,
+    scenarioTotals,
+    scenarios,
+    failedAssertionIds,
+    network,
+    providerCalls: {
+      fakeFixtureInvocations: metrics?.fakeProviderCalls ?? null,
+      requestsObserved: metrics?.providerRequestsObserved ?? null,
+      requestBoundsViolations: metrics?.requestBoundsViolations ?? null,
+      realProviderCallsObserved: null,
+      productionRegistrySelections: metrics?.productionRegistrySelections ?? null,
+      scope: 'Counts describe explicit fake fixtures and the instrumented registry-selection boundary; process-wide provider calls are not measured.',
+    },
+    githubMutations: {
+      fixtureMutationAdaptersSupplied: metrics?.noWritePortsExposed === true ? false : null,
+      processWriteCallsObserved: null,
+      scope: 'The fixture supplies no GitHub mutation adapters; process-wide GitHub writes are not measured.',
+    },
+    automationCalls: {
+      mockPlanner: metrics?.mockPlannerCalls ?? null,
+      mockCodex: metrics?.mockCodexCalls ?? null,
+      mockCopilot: metrics?.mockCopilotCalls ?? null,
+    },
+    errorOutcomes: metrics?.errorOutcomes ?? null,
+    recoveryOutcomes: metrics?.recoveryOutcomes ?? null,
+    gates,
+    success: Object.values(gates).every(Boolean),
+    qualification: 'Mock/local acceptance only; no production provider or GitHub integration is exercised.',
+    unqualifiedAreas: [
+      'Production provider integration and credentials are not exercised.',
+      'Production GitHub reads, writes, and issue automation are not exercised.',
+      'The guard instruments documented Node APIs and blocks Worker thread creation; direct process.binding(), native addons, and arbitrary native child processes are excluded. It is not an OS-level sandbox.',
+      'GitHub Actions checkout, Node setup, and npm ci use normal runner network access before the offline test process starts.',
+    ],
+  };
+}
+
+export function buildChildEnvironment(metricsPath, guardPath, sourceEnvironment = process.env) {
   const environment = {
-    PATH: process.env.PATH ?? '',
+    PATH: sourceEnvironment.PATH ?? '',
     NODE_ENV: 'test',
     NODE_OPTIONS: `--import=${pathToFileURL(guardPath).href}`,
     JACKHAMMER_OFFLINE_QA_METRICS_FILE: metricsPath,
   };
 
   for (const key of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR']) {
-    if (process.env[key]) {
-      environment[key] = process.env[key];
+    if (sourceEnvironment[key]) {
+      environment[key] = sourceEnvironment[key];
     }
   }
 
   return environment;
 }
 
-function runTests(environment) {
+export function runTests(environment, {
+  spawnChild = spawn,
+  rootDir = ROOT_DIR,
+  testFiles = TEST_FILES,
+} = {}) {
   return new Promise((resolve) => {
-    const testPaths = TEST_FILES.map((file) => path.resolve(ROOT_DIR, file));
-    const child = spawn(
+    const testPaths = testFiles.map((file) => path.resolve(rootDir, file));
+    const child = spawnChild(
       process.execPath,
       ['--import', 'tsx', '--test', '--test-reporter=tap', ...testPaths],
       {
-        cwd: ROOT_DIR,
+        cwd: rootDir,
         env: environment,
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
@@ -282,19 +302,22 @@ function readRepositorySha() {
   return sha;
 }
 
-function resolveSourceCommit(checkedOutSha) {
-  const candidate = process.env.JACKHAMMER_QA_SOURCE_COMMIT_SHA || checkedOutSha;
+export function resolveSourceCommit(checkedOutSha, {
+  candidate = process.env.JACKHAMMER_QA_SOURCE_COMMIT_SHA || checkedOutSha,
+  execFile = execFileSync,
+  rootDir = ROOT_DIR,
+} = {}) {
   if (!/^[a-f0-9]{40,64}$/i.test(candidate)) {
     return { sha: null, valid: false, errorCode: 'INVALID_SOURCE_SHA' };
   }
 
   try {
-    execFileSync('git', ['cat-file', '-e', `${candidate}^{commit}`], {
-      cwd: ROOT_DIR,
+    execFile('git', ['cat-file', '-e', `${candidate}^{commit}`], {
+      cwd: rootDir,
       stdio: 'ignore',
     });
-    execFileSync('git', ['merge-base', '--is-ancestor', candidate, checkedOutSha], {
-      cwd: ROOT_DIR,
+    execFile('git', ['merge-base', '--is-ancestor', candidate, checkedOutSha], {
+      cwd: rootDir,
       stdio: 'ignore',
     });
     return { sha: candidate, valid: true, errorCode: null };
@@ -307,16 +330,20 @@ function resolveSourceCommit(checkedOutSha) {
   }
 }
 
-function isWorktreeClean() {
-  const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal'], {
-    cwd: ROOT_DIR,
+export function isWorktreeClean({ execFile = execFileSync, rootDir = ROOT_DIR } = {}) {
+  const status = execFile('git', ['status', '--porcelain', '--untracked-files=normal'], {
+    cwd: rootDir,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   return status.trim().length === 0;
 }
 
-function readTestTotals(tapOutput) {
+export function readTestTotals(tapOutput) {
+  if (typeof tapOutput !== 'string') {
+    return { tests: 0, passed: 0, failed: 1, cancelled: 0, skipped: 0 };
+  }
+
   const readCount = (label) => {
     const match = tapOutput.match(new RegExp(`^# ${label} (\\d+)$`, 'm'));
     return match ? Number(match[1]) : null;
@@ -328,7 +355,9 @@ function readTestTotals(tapOutput) {
   const cancelled = readCount('cancelled');
   const skipped = readCount('skipped');
 
-  if ([tests, passed, failed, cancelled, skipped].some((count) => count === null)) {
+  if ([tests, passed, failed, cancelled, skipped].some((count) => (
+    !Number.isSafeInteger(count) || count < 0
+  )) || tests === 0 || tests !== passed + failed + cancelled + skipped) {
     return { tests: 0, passed: 0, failed: 1, cancelled: 0, skipped: 0 };
   }
 
@@ -394,7 +423,7 @@ function readNetworkMarkers(output) {
   };
 }
 
-function projectMetrics(value) {
+export function projectMetrics(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
   }
@@ -463,7 +492,24 @@ function projectMetrics(value) {
   return projected;
 }
 
-main().catch((error) => {
-  process.stderr.write(`Offline QA runner failed: ${error instanceof Error ? error.message : 'unknown error'}\n`);
-  process.exitCode = 1;
-});
+export async function writeReportFile(reportPath, report) {
+  const noFollow = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW ?? 0;
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow;
+  const reportFile = await open(reportPath, flags, 0o600);
+  try {
+    if (!(await reportFile.stat()).isFile()) {
+      throw new Error('Offline QA report path is not a regular file.');
+    }
+    await reportFile.writeFile(`${JSON.stringify(report, null, 2)}\n`, 'utf8');
+    await reportFile.sync();
+  } finally {
+    await reportFile.close();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main().catch((error) => {
+    process.stderr.write(`Offline QA runner failed: ${error instanceof Error ? error.message : 'unknown error'}\n`);
+    process.exitCode = 1;
+  });
+}
