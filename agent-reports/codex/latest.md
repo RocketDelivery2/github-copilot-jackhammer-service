@@ -1,4 +1,5 @@
 # JH-R018-CODEX — QA & PR #294 Independent Acceptance
+TASK_ID: JH-R018-CODEX
 
 **Repository:** RocketDelivery2/github-copilot-jackhammer-service\
 **Mode:** Read-only security review plus report publication\
