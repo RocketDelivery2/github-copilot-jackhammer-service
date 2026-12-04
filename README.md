@@ -90,16 +90,29 @@ See [`docs/NEXT_STEPS.md`](./docs/NEXT_STEPS.md) for the full ordered workflow:
 
 ---
 
-## Offline QA
+## Offline QA (Q1)
 
-Run `npm run qa:offline` for the deterministic offline acceptance suite. It uses
-injected fake providers and mock automation ports, strips provider credentials
-from the test process, and blocks instrumented Node network entry points while
-permitting local IPC used by the test runner. Intentional denial probes and
-unexpected attempts are reported separately. A sanitized JSON summary is
-written outside the repository to the operating system's temporary directory
-and its path is printed after the run. This qualifies mock/local behavior only;
-it does not qualify production provider or GitHub integration.
+Run `npm run qa:offline` (Windows: `npm.cmd run qa:offline`) after dependencies
+are installed. Q1 supports Node 22 on Windows and Linux and reuses the existing
+Node test runner with deterministic fake provider adapters and mock planner,
+Codex, and Copilot ports. It does not invoke the production CLI or expose
+production GitHub mutation ports.
+
+The command writes a sanitized JSON manifest outside the repository in the
+operating system's temporary directory and prints its path. It records the
+exact source commit, fixture version, platform and Node version, per-scenario
+pass/fail/skip results, provider and GitHub mutation counts, plus error and
+recovery outcomes. A passing manifest requires a clean working tree before and
+after the test run so the reported source commit identifies the tested source.
+Expected network-denial probes and local test-runner IPC are counted separately
+from unexpected outbound attempts.
+
+CI runs the same lane on `ubuntu-latest` and `windows-latest` with read-only
+repository permissions. Dependency installation and CI bootstrap require
+network access before tests start. During QA, instrumented Node fetch,
+HTTP(S)/HTTP2, DNS, TCP/TLS and UDP entry points are blocked; local IPC is
+permitted. This is not an OS-level network sandbox and does not qualify
+production provider/GitHub integration or arbitrary native/unpatched transports.
 
 ## Environment variables
 

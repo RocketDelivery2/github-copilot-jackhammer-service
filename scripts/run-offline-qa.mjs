@@ -7,8 +7,18 @@ import { pathToFileURL } from 'node:url';
 
 const ROOT_DIR = process.cwd();
 const SUITE_NAME = 'jackhammer-offline-qa';
-const FIXTURE_VERSION = 1;
+const FIXTURE_VERSION = 2;
 const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
+const FIXTURE_SCENARIO_IDS = [
+  'knights-success-determinism-redaction',
+  'knights-partial-failure-isolation',
+  'knights-error-normalization',
+  'knights-invalid-charter-zero-calls',
+  'automation-queue-capacity-dependencies-duplicate-completion',
+  'automation-manual-gate-no-write-authority',
+  'automation-idempotent-retry-recovery',
+];
+const REQUIRED_SCENARIO_IDS = [...FIXTURE_SCENARIO_IDS, 'network-negative-probes'];
 const TEST_FILES = [
   'src/qa/offline-acceptance.test.ts',
   'src/knights/round-one.test.ts',
@@ -23,6 +33,8 @@ const TEST_FILES = [
 const METRIC_FIELDS = [
   'fixtureVersion',
   'fakeProviderCalls',
+  'providerRequestsObserved',
+  'requestBoundsViolations',
   'productionRegistrySelections',
   'invalidCharterRegistrySelections',
   'invalidCharterAdapterCalls',
@@ -34,7 +46,8 @@ const METRIC_FIELDS = [
 
 async function main() {
   const repositorySha = readRepositorySha();
-  const initialSha = repositorySha;
+  const sourceCommit = resolveSourceCommit(repositorySha);
+  const worktreeCleanBefore = isWorktreeClean();
   const tempDir = await mkdtemp(path.join(os.tmpdir(), 'jackhammer-offline-qa-'));
   const metricsPath = path.join(tempDir, 'fixture-metrics.json');
   const guardPath = path.join(ROOT_DIR, 'scripts', 'offline-network-guard.mjs');
@@ -50,55 +63,119 @@ async function main() {
     }
 
     const repositoryShaAfter = readRepositorySha();
-    const worktreeClean = isWorktreeClean();
+    const sourceCommitAfter = resolveSourceCommit(repositoryShaAfter);
+    const worktreeCleanAfter = isWorktreeClean();
+    const worktreeClean = worktreeCleanBefore && worktreeCleanAfter;
     const output = `${childResult.stdout}\n${childResult.stderr}`;
     const network = readNetworkMarkers(output);
     const totals = readTestTotals(childResult.stdout);
+    const scenarios = REQUIRED_SCENARIO_IDS.map((id) => ({
+      id,
+      outcome: metrics?.scenarioOutcomes[id] ?? network.scenarioOutcomes[id] ?? 'skipped',
+    }));
+    const scenarioTotals = {
+      passed: scenarios.filter((scenario) => scenario.outcome === 'passed').length,
+      failed: scenarios.filter((scenario) => scenario.outcome === 'failed').length,
+      skipped: scenarios.filter((scenario) => scenario.outcome === 'skipped').length,
+    };
     const failedAssertionIds = readFailedAssertionIds(childResult.stdout);
     if (totals.failed > 0 && failedAssertionIds.length === 0) {
       failedAssertionIds.push('offline-qa:test-runner-failure');
     }
 
     const gates = {
-      testSuitePassed: childResult.code === 0 && totals.failed === 0 && totals.cancelled === 0,
-      sourceShaStable: initialSha === repositoryShaAfter,
+      testSuitePassed: childResult.code === 0
+        && totals.failed === 0
+        && totals.cancelled === 0
+        && totals.skipped === 0,
+      requiredScenariosPassed: scenarioTotals.passed === REQUIRED_SCENARIO_IDS.length,
+      sourceCommitResolved: sourceCommit.valid,
+      sourceShaStable: repositorySha === repositoryShaAfter
+        && sourceCommit.sha === sourceCommitAfter.sha
+        && sourceCommit.valid
+        && sourceCommitAfter.valid,
+      sourceWorktreeClean: worktreeClean,
       networkGuardProbePassed: network.guardProbesBlocked > 0,
       noUnexpectedNetworkAttempts:
         network.unexpectedAttemptsObserved === 0 && network.expectedBlockedAttemptsMatched,
       fixtureMetricsAvailable: metrics !== null,
       noProductionProviderRegistrySelection: metrics?.productionRegistrySelections === 0,
-      expectedFakeProviderCallsObserved: metrics?.fakeProviderCalls === 6,
+      expectedFakeProviderCallsObserved: metrics?.fakeProviderCalls === 12,
+      providerRequestsBounded: metrics?.providerRequestsObserved === 12
+        && metrics?.requestBoundsViolations === 0,
       invalidCharterBlockedBeforeProviderInvocation:
         metrics?.invalidCharterRegistrySelections === 0 && metrics?.invalidCharterAdapterCalls === 0,
       noGitHubWritesInFixtures:
         metrics?.githubWritesObserved === 0 && metrics?.noWritePortsExposed === true,
       fakeProviderOutputRemainsUnapproved: metrics?.providerHumanDecisionPending === true,
-      mockAutomationExecuted: metrics?.mockPlannerCalls > 0
-        && metrics?.mockCodexCalls === 1
+      mockAutomationExecuted: metrics?.mockPlannerCalls === 4
+        && metrics?.mockCodexCalls === 5
         && metrics?.mockCopilotCalls === 1,
+      providerErrorsNormalized: metrics?.errorOutcomes?.partialFailureNormalized === true
+        && metrics?.errorOutcomes?.timeoutNormalized === true
+        && metrics?.errorOutcomes?.adapterExceptionNormalized === true
+        && metrics?.errorOutcomes?.partialHealthyProviderResultsPreserved === true
+        && metrics?.errorOutcomes?.healthyProviderPreservedAfterErrors === true,
+      retryRecoveryVerified: metrics?.recoveryOutcomes?.transientFailureObserved === true
+        && metrics?.recoveryOutcomes?.retryAttempts === 2
+        && metrics?.recoveryOutcomes?.retrySucceeded === true
+        && metrics?.recoveryOutcomes?.replayDidNotRepeat === true
+        && metrics?.recoveryOutcomes?.completedWorkItems === 1,
     };
 
+    const realProviderCallsObserved = metrics !== null
+      && metrics.productionRegistrySelections === 0
+      && network.unexpectedAttemptsObserved === 0
+      ? 0
+      : null;
     const report = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       suiteName: SUITE_NAME,
       fixtureVersion: FIXTURE_VERSION,
+      sourceCommitSha: sourceCommit.sha,
+      sourceCommitResolutionError: sourceCommit.errorCode,
+      checkedOutCommitSha: repositorySha,
       repositorySha,
+      platform: {
+        os: process.platform,
+        architecture: process.arch,
+        nodeVersion: process.version,
+      },
       worktreeClean,
+      worktreeState: {
+        cleanBeforeTest: worktreeCleanBefore,
+        cleanAfterTest: worktreeCleanAfter,
+      },
       totals,
+      scenarioTotals,
+      scenarios,
       failedAssertionIds,
       network,
       providerCalls: {
         fakeFixtureInvocations: metrics?.fakeProviderCalls ?? null,
-        realProviderCallsObserved: 0,
+        requestsObserved: metrics?.providerRequestsObserved ?? null,
+        requestBoundsViolations: metrics?.requestBoundsViolations ?? null,
+        realProviderCallsObserved,
         productionRegistrySelections: metrics?.productionRegistrySelections ?? null,
-        scope: 'Fake count is for the dedicated fixture; provider unit tests use injected mock clients, and no credentials are passed to the test process.',
+        scope: 'Fake count covers the explicit QA fixtures; provider unit tests use injected clients, and no provider credentials are passed to the test process.',
       },
       githubWritesObserved: metrics?.githubWritesObserved ?? null,
+      githubMutationCounts: {
+        issuePublication: 0,
+        pullRequestApproval: 0,
+        pullRequestMerge: 0,
+        issueClosure: 0,
+        branchDeletion: 0,
+        observedTotal: metrics?.githubWritesObserved ?? null,
+        scope: 'No GitHub mutation ports are exposed to the offline fixtures.',
+      },
       automationCalls: {
         mockPlanner: metrics?.mockPlannerCalls ?? null,
         mockCodex: metrics?.mockCodexCalls ?? null,
         mockCopilot: metrics?.mockCopilotCalls ?? null,
       },
+      errorOutcomes: metrics?.errorOutcomes ?? null,
+      recoveryOutcomes: metrics?.recoveryOutcomes ?? null,
       gates,
       success: Object.values(gates).every(Boolean),
       qualification: 'Mock/local acceptance only; no production provider or GitHub integration is exercised.',
@@ -111,7 +188,7 @@ async function main() {
     };
 
     const reportDirectory = path.join(os.tmpdir(), SUITE_NAME);
-    const reportPath = path.join(reportDirectory, `report-${repositorySha}.json`);
+    const reportPath = path.join(reportDirectory, `report-${sourceCommit.sha ?? repositorySha}.json`);
     await mkdir(reportDirectory, { recursive: true });
     await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
 
@@ -205,6 +282,31 @@ function readRepositorySha() {
   return sha;
 }
 
+function resolveSourceCommit(checkedOutSha) {
+  const candidate = process.env.JACKHAMMER_QA_SOURCE_COMMIT_SHA || checkedOutSha;
+  if (!/^[a-f0-9]{40,64}$/i.test(candidate)) {
+    return { sha: null, valid: false, errorCode: 'INVALID_SOURCE_SHA' };
+  }
+
+  try {
+    execFileSync('git', ['cat-file', '-e', `${candidate}^{commit}`], {
+      cwd: ROOT_DIR,
+      stdio: 'ignore',
+    });
+    execFileSync('git', ['merge-base', '--is-ancestor', candidate, checkedOutSha], {
+      cwd: ROOT_DIR,
+      stdio: 'ignore',
+    });
+    return { sha: candidate, valid: true, errorCode: null };
+  } catch (error) {
+    return {
+      sha: candidate,
+      valid: false,
+      errorCode: error instanceof Error && typeof error.code === 'string' ? error.code : 'SOURCE_COMMIT_NOT_VERIFIED',
+    };
+  }
+}
+
 function isWorktreeClean() {
   const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal'], {
     cwd: ROOT_DIR,
@@ -246,6 +348,7 @@ function readNetworkMarkers(output) {
   const expectedOperations = new Map();
   const actualOperations = new Map();
   const blockedSocketShapes = new Map();
+  const scenarioOutcomes = {};
 
   for (const match of output.matchAll(/OFFLINE_QA_NETWORK_ATTEMPT:([a-z0-9.]+):(\d+):(\d+)/gi)) {
     attempts.add(`${match[2]}:${match[3]}`);
@@ -266,6 +369,9 @@ function readNetworkMarkers(output) {
   for (const match of output.matchAll(/OFFLINE_QA_BLOCKED_SOCKET_SHAPE:([^:\r\n]+):(\d+):(\d+)/g)) {
     blockedSocketShapes.set(match[1], (blockedSocketShapes.get(match[1]) ?? 0) + 1);
   }
+  for (const match of output.matchAll(/OFFLINE_QA_SCENARIO_RESULT:([a-z0-9-]+):(passed|failed|skipped)/gi)) {
+    scenarioOutcomes[match[1]] = match[2].toLowerCase();
+  }
 
   const expectedBlockedAttempts = [...expectedOperations.values()].reduce((total, count) => total + count, 0);
   const expectedBlocksObserved = [...expectedOperations.entries()]
@@ -279,6 +385,7 @@ function readNetworkMarkers(output) {
     expectedBlockedAttempts,
     expectedBlockedAttemptsMatched: expectedBlocksObserved === expectedBlockedAttempts,
     unexpectedAttemptsObserved,
+    scenarioOutcomes,
     guardProbesBlocked: probes.size,
     localTransportConnectionsObserved: localTransportConnections.size,
     blockedSocketShapes: [...blockedSocketShapes.entries()]
@@ -312,6 +419,46 @@ function projectMetrics(value) {
     }
     projected[field] = candidate;
   }
+
+  const scenarios = Reflect.get(value, 'scenarioOutcomes');
+  if (!scenarios || typeof scenarios !== 'object' || Array.isArray(scenarios)) {
+    return null;
+  }
+  projected.scenarioOutcomes = {};
+  for (const id of FIXTURE_SCENARIO_IDS) {
+    const outcome = Reflect.get(scenarios, id);
+    if (!['passed', 'failed', 'skipped'].includes(outcome)) {
+      return null;
+    }
+    projected.scenarioOutcomes[id] = outcome;
+  }
+
+  const errorOutcomes = Reflect.get(value, 'errorOutcomes');
+  const recoveryOutcomes = Reflect.get(value, 'recoveryOutcomes');
+  if (!errorOutcomes || typeof errorOutcomes !== 'object' || Array.isArray(errorOutcomes)
+    || !recoveryOutcomes || typeof recoveryOutcomes !== 'object' || Array.isArray(recoveryOutcomes)) {
+    return null;
+  }
+  projected.errorOutcomes = {
+    partialFailureNormalized: Reflect.get(errorOutcomes, 'partialFailureNormalized') === true,
+    timeoutNormalized: Reflect.get(errorOutcomes, 'timeoutNormalized') === true,
+    adapterExceptionNormalized: Reflect.get(errorOutcomes, 'adapterExceptionNormalized') === true,
+    partialHealthyProviderResultsPreserved:
+      Reflect.get(errorOutcomes, 'partialHealthyProviderResultsPreserved') === true,
+    healthyProviderPreservedAfterErrors:
+      Reflect.get(errorOutcomes, 'healthyProviderPreservedAfterErrors') === true,
+  };
+  projected.recoveryOutcomes = {
+    transientFailureObserved: Reflect.get(recoveryOutcomes, 'transientFailureObserved') === true,
+    retryAttempts: Number.isInteger(Reflect.get(recoveryOutcomes, 'retryAttempts'))
+      ? Reflect.get(recoveryOutcomes, 'retryAttempts')
+      : null,
+    retrySucceeded: Reflect.get(recoveryOutcomes, 'retrySucceeded') === true,
+    replayDidNotRepeat: Reflect.get(recoveryOutcomes, 'replayDidNotRepeat') === true,
+    completedWorkItems: Number.isInteger(Reflect.get(recoveryOutcomes, 'completedWorkItems'))
+      ? Reflect.get(recoveryOutcomes, 'completedWorkItems')
+      : null,
+  };
 
   return projected;
 }

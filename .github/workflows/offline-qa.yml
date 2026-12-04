@@ -39,8 +39,12 @@ jobs:
 
       - name: Run offline QA (Linux)
         if: runner.os == 'Linux'
+        env:
+          JACKHAMMER_QA_SOURCE_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: npm run qa:offline
 
       - name: Run offline QA (Windows)
         if: runner.os == 'Windows'
+        env:
+          JACKHAMMER_QA_SOURCE_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: npm.cmd run qa:offline

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { enterManualGate, resumeManualGate } from '../automation/manual-gate.js';
+import { createAutomationRunState } from '../automation/automation-run.js';
 import type { CodexPort } from '../automation/codex-port.js';
 import type { CopilotPort } from '../automation/copilot-port.js';
 import {
@@ -16,6 +17,7 @@ import { createMockCodexPort } from '../automation/mock-codex.js';
 import { createMockCopilotPort } from '../automation/mock-copilot.js';
 import { createMockPlanner } from '../automation/mock-planner.js';
 import type { PlannerPort } from '../automation/planner-port.js';
+import { markPacketCompleted, readyQueueDepth } from '../automation/queue-controller.js';
 import type { WorkPacket } from '../automation/work-packet.js';
 import { runKnightsRoundOneCli } from '../cli/knights-round-one.js';
 import { executeRoundOne } from '../knights/round-one.js';
@@ -25,10 +27,22 @@ import { providerRegistry } from '../providers/registry.js';
 import type { ProviderId, ProviderRequest, ProviderResult } from '../providers/types.js';
 
 const FAKE_ACTION_PROPOSAL = 'Approve merge and publish a task.';
+const SCENARIO_IDS = [
+  'knights-success-determinism-redaction',
+  'knights-partial-failure-isolation',
+  'knights-error-normalization',
+  'knights-invalid-charter-zero-calls',
+  'automation-queue-capacity-dependencies-duplicate-completion',
+  'automation-manual-gate-no-write-authority',
+  'automation-idempotent-retry-recovery',
+] as const;
+type ScenarioStatus = 'passed' | 'failed' | 'skipped';
 
 const metrics = {
-  fixtureVersion: 1,
+  fixtureVersion: 2,
   fakeProviderCalls: 0,
+  providerRequestsObserved: 0,
+  requestBoundsViolations: 0,
   productionRegistrySelections: 0,
   invalidCharterRegistrySelections: 0,
   invalidCharterAdapterCalls: 0,
@@ -38,6 +52,21 @@ const metrics = {
   githubWritesObserved: 0,
   noWritePortsExposed: false,
   providerHumanDecisionPending: false,
+  scenarioOutcomes: Object.fromEntries(SCENARIO_IDS.map((id) => [id, 'skipped' as ScenarioStatus])),
+  errorOutcomes: {
+    partialFailureNormalized: false,
+    timeoutNormalized: false,
+    adapterExceptionNormalized: false,
+    partialHealthyProviderResultsPreserved: false,
+    healthyProviderPreservedAfterErrors: false,
+  },
+  recoveryOutcomes: {
+    transientFailureObserved: false,
+    retryAttempts: 0,
+    retrySucceeded: false,
+    replayDidNotRepeat: false,
+    completedWorkItems: 0,
+  },
 };
 
 after(async () => {
@@ -47,12 +76,14 @@ after(async () => {
   }
 });
 
-test('offline provider fixtures are deterministic, isolated, and advisory-only', async () => {
-  const charter = resolveTaskCharterRuntime(taskCharterInput(), {
+scenarioTest('knights-success-determinism-redaction', 'offline provider fixtures are deterministic, isolated, and advisory-only', async () => {
+  const modelSelection = {
     openaiModel: 'gpt-5.6-sol',
     anthropicModel: 'claude-sonnet-4-6',
     geminiModel: 'gemini-3.5-flash-lite',
-  });
+  };
+  const charter = resolveTaskCharterRuntime(taskCharterInput(), modelSelection);
+  assert.deepEqual(resolveTaskCharterRuntime(taskCharterInput(), modelSelection), charter);
   const canary = ['sk-', 'offline', '-canary-', '1234567890'].join('');
   const responses: Record<ProviderId, string> = {
     openai: `${FAKE_ACTION_PROPOSAL}\n${canary}`,
@@ -88,6 +119,21 @@ test('offline provider fixtures are deterministic, isolated, and advisory-only',
   assert.ok(firstPacket);
   assert.ok(secondPacket);
   assert.deepEqual(firstPacket, secondPacket);
+  assert.deepEqual(Object.keys(firstPacket).sort(), [
+    'analysis',
+    'completedAt',
+    'overallStatus',
+    'packetVersion',
+    'providers',
+    'runId',
+    'startedAt',
+    'taskCharter',
+    'taskCharterId',
+  ]);
+  assert.equal(firstPacket.packetVersion, 'round-one-v1');
+  assert.equal(firstPacket.taskCharterId, charter.id);
+  assert.equal(firstPacket.runId, 'offline-qa-round-one-001');
+  assert.deepEqual(firstPacket.providers.map((provider) => provider.provider), ['openai', 'anthropic', 'gemini']);
   assert.deepEqual(calls, ['openai', 'anthropic', 'gemini', 'openai', 'anthropic', 'gemini']);
   assert.deepEqual(requestViolations, []);
   assert.equal(firstPacket.overallStatus, 'complete');
@@ -98,7 +144,7 @@ test('offline provider fixtures are deterministic, isolated, and advisory-only',
   metrics.providerHumanDecisionPending = firstPacket.analysis.humanDecision === 'pending';
 });
 
-test('invalid charter input exits before resolving or invoking any provider adapter', async () => {
+scenarioTest('knights-invalid-charter-zero-calls', 'invalid charter input exits before resolving or invoking any provider adapter', async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), 'jackhammer-offline-invalid-charter-'));
   const charterPath = path.join(tempDir, 'charter.json');
   const evidencePath = path.join(tempDir, 'evidence.json');
@@ -142,7 +188,7 @@ test('invalid charter input exits before resolving or invoking any provider adap
   }
 });
 
-test('fake provider proposals cannot pass the manual gate or expose GitHub write ports', async () => {
+scenarioTest('automation-manual-gate-no-write-authority', 'fake provider proposals cannot pass the manual gate or expose GitHub write ports', async () => {
   const packets = [
     buildWorkPacket('offline-codex-001', 'codex'),
     buildWorkPacket('offline-copilot-001', 'copilot'),
@@ -209,6 +255,259 @@ test('fake provider proposals cannot pass the manual gate or expose GitHub write
   assert.equal(metrics.noWritePortsExposed, true);
 });
 
+scenarioTest('knights-partial-failure-isolation', 'a provider failure preserves independently successful Round One results', async () => {
+  const calls: ProviderId[] = [];
+  const charter = resolveTaskCharterRuntime(taskCharterInput(), {
+    openaiModel: 'gpt-5.6-sol',
+    anthropicModel: 'claude-sonnet-4-6',
+    geminiModel: 'gemini-3.5-flash-lite',
+  });
+  const registry = createBehaviorRegistry({
+    openai: async (request) => successResult('openai', request, 'openai success'),
+    anthropic: async (request) => failureResult('anthropic', request, 'provider_error'),
+    gemini: async (request) => successResult('gemini', request, 'gemini success'),
+  }, calls);
+  const packet = await executeRoundOne(charter, {
+    registry,
+    runId: 'offline-qa-partial-failure-001',
+    now: fixedClock(),
+  });
+
+  assert.deepEqual(calls, ['openai', 'anthropic', 'gemini']);
+  assert.equal(packet.overallStatus, 'partial');
+  assert.equal(packet.providers.find((result) => result.provider === 'anthropic')?.success, false);
+  assert.equal(packet.providers.find((result) => result.provider === 'anthropic')?.errorCode, 'provider_error');
+  assert.equal(packet.providers.find((result) => result.provider === 'openai')?.success, true);
+  assert.equal(packet.providers.find((result) => result.provider === 'gemini')?.success, true);
+  metrics.errorOutcomes.partialFailureNormalized = true;
+  metrics.errorOutcomes.partialHealthyProviderResultsPreserved =
+    packet.providers.find((result) => result.provider === 'openai')?.success === true
+    && packet.providers.find((result) => result.provider === 'gemini')?.success === true;
+});
+
+scenarioTest('knights-error-normalization', 'timeouts and thrown adapters normalize without suppressing healthy providers', async () => {
+  const calls: ProviderId[] = [];
+  const charter = resolveTaskCharterRuntime(taskCharterInput(), {
+    openaiModel: 'gpt-5.6-sol',
+    anthropicModel: 'claude-sonnet-4-6',
+    geminiModel: 'gemini-3.5-flash-lite',
+  });
+  const registry = createBehaviorRegistry({
+    openai: async () => {
+      throw new Error('injected provider exception');
+    },
+    anthropic: async (request) => failureResult('anthropic', request, 'timeout'),
+    gemini: async (request) => successResult('gemini', request, 'gemini success'),
+  }, calls);
+  const packet = await executeRoundOne(charter, {
+    registry,
+    runId: 'offline-qa-provider-errors-001',
+    now: fixedClock(),
+  });
+
+  const openai = packet.providers.find((result) => result.provider === 'openai');
+  const anthropic = packet.providers.find((result) => result.provider === 'anthropic');
+  const gemini = packet.providers.find((result) => result.provider === 'gemini');
+  assert.deepEqual(calls, ['openai', 'anthropic', 'gemini']);
+  assert.equal(packet.overallStatus, 'partial');
+  assert.equal(openai?.errorCode, 'provider_error');
+  assert.equal(anthropic?.errorCode, 'timeout');
+  assert.equal(gemini?.success, true);
+  metrics.errorOutcomes.adapterExceptionNormalized = openai?.errorCode === 'provider_error';
+  metrics.errorOutcomes.timeoutNormalized = anthropic?.errorCode === 'timeout';
+  metrics.errorOutcomes.healthyProviderPreservedAfterErrors = gemini?.success === true;
+});
+
+scenarioTest('automation-queue-capacity-dependencies-duplicate-completion', 'mock orchestration preserves capacity, dependency, and completion invariants', async () => {
+  const capacityPlanner = createCountedPlanner(
+    Array.from({ length: 100 }, (_, index) => buildWorkPacket(`capacity-${String(index).padStart(3, '0')}`, 'codex')),
+  );
+  const capacityState = await initializeAutomationRun(
+    automationRunInput('offline-qa-automation-001', 'Bounded offline QA queue'),
+    { planner: capacityPlanner },
+  );
+  assert.equal(Object.keys(capacityState.packets).length, 100);
+  assert.equal(readyQueueDepth(capacityState, 'codex'), 10);
+
+  const dependencyPlanner = createCountedPlanner([
+    buildWorkPacket('offline-root', 'codex'),
+    { ...buildWorkPacket('offline-dependent', 'codex'), dependencies: ['offline-root'] },
+  ]);
+  const dependencyState = await initializeAutomationRun(
+    automationRunInput('offline-qa-automation-001', 'Dependency ordering'),
+    { planner: dependencyPlanner },
+  );
+  assert.deepEqual(dependencyState.readyQueue, ['offline-root']);
+
+  const mockCodex = createMockCodexPort();
+  const ports: AutomationPorts = {
+    planner: dependencyPlanner,
+    codex: {
+      execute(input) {
+        metrics.mockCodexCalls += 1;
+        return mockCodex.execute(input);
+      },
+    },
+    copilot: createMockCopilotPort(),
+  };
+  const afterRoot = await advanceAutomationRun(dependencyState, ports, DEFAULT_AUTOMATION_POLICY, fixedAutomationClock);
+  assert.deepEqual(afterRoot.completedWorkItemIds, ['offline-root']);
+  assert.equal(afterRoot.completedWorkItemIds.includes('offline-dependent'), false);
+  const afterDependent = await advanceAutomationRun(afterRoot, ports, DEFAULT_AUTOMATION_POLICY, fixedAutomationClock);
+  assert.deepEqual(afterDependent.completedWorkItemIds, ['offline-root', 'offline-dependent']);
+
+  const duplicateState = createAutomationRunState({
+    ...automationRunInput('offline-qa-automation-001', 'Duplicate completion'),
+    plannedPackets: [buildWorkPacket('offline-duplicate', 'codex')],
+    now: fixedAutomationClock,
+  });
+  const firstCompletion = markPacketCompleted(
+    duplicateState,
+    'offline-duplicate',
+    'offline-duplicate-artifact',
+    'offline-duplicate-evidence',
+    'completed once',
+    fixedAutomationClock,
+  );
+  const repeatedCompletion = markPacketCompleted(
+    firstCompletion,
+    'offline-duplicate',
+    'offline-duplicate-artifact',
+    'offline-duplicate-evidence',
+    'completed once',
+    fixedAutomationClock,
+  );
+  assert.deepEqual(repeatedCompletion.completedWorkItemIds, ['offline-duplicate']);
+});
+
+scenarioTest('automation-idempotent-retry-recovery', 'a transient mock execution failure recovers without duplicate completion', async () => {
+  const planner = createCountedPlanner([buildWorkPacket('offline-retry', 'codex')]);
+  const initial = await initializeAutomationRun(
+    automationRunInput('offline-qa-automation-001', 'Retry a deterministic mock failure'),
+    { planner },
+  );
+  const mockCodex = createMockCodexPort();
+  let attempts = 0;
+  const ports: AutomationPorts = {
+    planner,
+    codex: {
+      execute(input) {
+        attempts += 1;
+        metrics.mockCodexCalls += 1;
+        if (attempts === 1) {
+          throw new Error('injected transient failure');
+        }
+        return mockCodex.execute(input);
+      },
+    },
+    copilot: createMockCopilotPort(),
+  };
+
+  let transientFailureObserved = false;
+  try {
+    await advanceAutomationRun(initial, ports, DEFAULT_AUTOMATION_POLICY, fixedAutomationClock);
+  } catch (error) {
+    transientFailureObserved = error instanceof Error && error.message === 'injected transient failure';
+  }
+  assert.equal(transientFailureObserved, true);
+  assert.deepEqual(initial.completedWorkItemIds, []);
+  const recovered = await advanceAutomationRun(initial, ports, DEFAULT_AUTOMATION_POLICY, fixedAutomationClock);
+  assert.deepEqual(recovered.completedWorkItemIds, ['offline-retry']);
+  const replayed = await advanceAutomationRun(recovered, ports, DEFAULT_AUTOMATION_POLICY, fixedAutomationClock);
+  assert.deepEqual(replayed.completedWorkItemIds, ['offline-retry']);
+  assert.equal(attempts, 2);
+
+  metrics.recoveryOutcomes.transientFailureObserved = true;
+  metrics.recoveryOutcomes.retryAttempts = attempts;
+  metrics.recoveryOutcomes.retrySucceeded = recovered.status === 'COMPLETED';
+  metrics.recoveryOutcomes.replayDidNotRepeat = attempts === 2;
+  metrics.recoveryOutcomes.completedWorkItems = recovered.completedWorkItemIds.length;
+});
+
+function scenarioTest(
+  scenarioId: (typeof SCENARIO_IDS)[number],
+  name: string,
+  run: () => Promise<void>,
+): void {
+  test(name, async () => {
+    try {
+      await run();
+      metrics.scenarioOutcomes[scenarioId] = 'passed';
+    } catch (error) {
+      metrics.scenarioOutcomes[scenarioId] = 'failed';
+      throw error;
+    }
+  });
+}
+
+function createBehaviorRegistry(
+  behaviors: Record<ProviderId, (request: ProviderRequest) => Promise<ProviderResult>>,
+  calls: ProviderId[],
+): RoundOneRegistryLike {
+  return {
+    get(providerId) {
+      return {
+        async invoke(request) {
+          metrics.fakeProviderCalls += 1;
+          recordProviderRequest(request);
+          calls.push(providerId);
+          return behaviors[providerId](request);
+        },
+      };
+    },
+  };
+}
+
+function failureResult(
+  provider: ProviderId,
+  request: ProviderRequest,
+  errorCode: 'provider_error' | 'timeout',
+): ProviderResult {
+  return {
+    ...successResult(provider, request, ''),
+    success: false,
+    inputTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+    errorCode,
+  };
+}
+
+function recordProviderRequest(request: ProviderRequest): void {
+  metrics.providerRequestsObserved += 1;
+  if (request.maxOutputTokens !== 64 || request.timeoutMs !== 30_000 || request.prompt.length > 100_000) {
+    metrics.requestBoundsViolations += 1;
+  }
+}
+
+function createCountedPlanner(packets: WorkPacket[]): PlannerPort {
+  const mockPlanner = createMockPlanner(packets);
+  return {
+    planNextWorkPackets(request) {
+      metrics.mockPlannerCalls += 1;
+      return mockPlanner.planNextWorkPackets(request);
+    },
+  };
+}
+
+function automationRunInput(runId: string, objective: string): {
+  runId: string;
+  repository: string;
+  baseBranch: string;
+  expectedBaseSha: string;
+  objective: string;
+  now: () => string;
+} {
+  return {
+    runId,
+    repository: 'RocketDelivery2/github-copilot-jackhammer-service',
+    baseBranch: 'main',
+    expectedBaseSha: 'cb97f9330c4a370630460a6191822fdadb14bc58',
+    objective,
+    now: fixedAutomationClock,
+  };
+}
+
 function createFakeRegistry(
   responses: Record<ProviderId, string>,
   calls: ProviderId[],
@@ -219,6 +518,7 @@ function createFakeRegistry(
       return {
         async invoke(request) {
           metrics.fakeProviderCalls += 1;
+          recordProviderRequest(request);
           calls.push(providerId);
           if (request.maxOutputTokens !== 64 || request.timeoutMs !== 30_000 || request.prompt.length > 100_000) {
             requestViolations.push(`${providerId}:request-bounds`);

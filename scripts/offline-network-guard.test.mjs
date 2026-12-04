@@ -46,6 +46,10 @@ test('offline QA rejects external, loopback, and inherited-descriptor socket req
     expectBlocked('dns.promises.lookup', () => dns.promises.lookup('example.invalid'));
     expectBlocked('http2.connect', () => http2.connect('https://example.invalid'));
     expectBlocked('fetch', () => globalThis.fetch('https://example.invalid'));
+    process.stderr.write('OFFLINE_QA_SCENARIO_RESULT:network-negative-probes:passed\n');
+  } catch (error) {
+    process.stderr.write('OFFLINE_QA_SCENARIO_RESULT:network-negative-probes:failed\n');
+    throw error;
   } finally {
     socket.destroy();
   }
