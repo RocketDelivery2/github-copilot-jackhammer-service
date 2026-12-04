@@ -98,6 +98,13 @@ jobs:
           HEAD_REF="$(echo "$PR_JSON" | jq -r '.headRefName')"
           PR_AUTHOR="$(echo "$PR_JSON" | jq -r '.author.login')"
 
+          case "$HEAD_REF" in
+            jh-agent-report-*)
+              GATE_PASS=false
+              append_gate "Gate 0: agent report branch" "BLOCKED" "agent report branches are excluded from automatic approval and merge"
+              ;;
+          esac
+
           DENY_COUNT="$(echo "$PR_JSON" | jq '[.labels[]? | .name | select(. == "security" or . == "breaking-change" or . == "do-not-merge" or . == "no-auto-merge")] | length')"
           LOW_RISK_LABEL_COUNT="$(echo "$PR_JSON" | jq '[.labels[]? | .name | select(. == "auto-merge" or . == "low-risk" or . == "dependencies" or . == "chore" or . == "documentation")] | length')"
           HAS_ACTION_APPROVAL_COUNT="$(echo "$PR_JSON" | jq '[.reviews[]? | select(.author.login == "github-actions[bot]" and .state == "APPROVED")] | length')"
