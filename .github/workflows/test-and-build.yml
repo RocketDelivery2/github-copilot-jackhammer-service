@@ -59,7 +59,7 @@ jobs:
       - name: Configure trusted Git executable
         shell: pwsh
         run: |
-          $git = Get-Command git.exe -CommandType Application -ErrorAction Stop
+          $git = Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
           "GIT_EXECUTABLE_PATH=$($git.Source)" >> $env:GITHUB_ENV
 
       - name: Install dependencies
