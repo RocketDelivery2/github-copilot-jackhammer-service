@@ -138,6 +138,42 @@ export class TrustedGitCommandError extends Error {
   }
 }
 
+export type GitExecutableIdentity = {
+  name: string;
+  sizeBytes: number;
+  sha256: string;
+};
+
+export type GitSha1BackendEvidence = {
+  executable: GitExecutableIdentity;
+  version: string;
+  buildOptions: string[];
+  sha1Backend: 'SHA1_DC';
+};
+
+export type GitSha1BackendPorts = {
+  identifyExecutable: () => Promise<GitExecutableIdentity>;
+  getBuildOptions: () => Promise<string>;
+};
+
+async function qualifyGitSha1Backend(
+  format: GitObjectFormat,
+  qualify: () => Promise<GitSha1BackendEvidence>,
+): Promise<GitSha1BackendEvidence | undefined> {
+  return format === 'sha1' ? qualify() : undefined;
+}
+
+export async function runAfterGitSha1BackendQualification<T>(
+  format: GitObjectFormat,
+  qualify: () => Promise<GitSha1BackendEvidence>,
+  continueOperation: (evidence?: GitSha1BackendEvidence) => Promise<T>,
+): Promise<T> {
+  const evidence = await qualifyGitSha1Backend(format, qualify);
+  return continueOperation(evidence);
+}
+
+const MAX_GIT_EXECUTABLE_BYTES = 256 * 1024 * 1024;
+
 export function assertGitReaderVersion(versionText: string): void {
   // The Git-native hash-object check is separate; this gate only enables storage-format detection.
   const match = /^git version (\d+)\.(\d+)\.(\d+)(?:[.-].*| \([^)]+\))?$/.exec(versionText.trim());
@@ -155,14 +191,118 @@ export function assertGitReaderVersion(versionText: string): void {
   }
 }
 
+export function parseGitSha1BackendSelfReport(
+  expectedVersion: string,
+  output: string,
+): Pick<GitSha1BackendEvidence, 'version' | 'buildOptions' | 'sha1Backend'> {
+  const lines = output.trim().split(/\r?\n/).map(line => line.trim());
+  const versionLines = lines.filter(line => /^git version\b/i.test(line));
+  if (lines.length === 0 || lines[0] !== expectedVersion || versionLines.length !== 1) {
+    throw new OutboundContentError('Git SHA-1 backend self-report is missing or conflicting');
+  }
+  assertGitReaderVersion(lines[0]);
+  const backendLines = lines.filter(line => /^SHA-1\s*:/i.test(line));
+  if (backendLines.length === 0) {
+    throw new OutboundContentError('Git SHA-1 backend self-report is missing');
+  }
+  if (backendLines.length !== 1) {
+    throw new OutboundContentError('Git SHA-1 backend self-report is conflicting');
+  }
+  const backendMatch = /^SHA-1:\s*(\S+)$/.exec(backendLines[0]);
+  if (backendMatch?.[1] !== 'SHA1_DC') {
+    throw new OutboundContentError('Git SHA-1 backend self-report is unknown');
+  }
+  if (lines.length > 64 || lines.some(line => line.length > 512 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(line))) {
+    throw new OutboundContentError('Git build-options evidence is malformed');
+  }
+  const buildOptions = lines.map(line => {
+    const pathField = /^([a-z-]*(?:path|prefix))\s*:/i.exec(line);
+    return pathField ? `${pathField[1]}: <redacted>` : line;
+  });
+  return {
+    version: lines[0],
+    buildOptions,
+    sha1Backend: 'SHA1_DC',
+  };
+}
+
+/**
+ * Requires an exact native Git SHA-1 backend self-report. This is a conservative
+ * runtime gate, not independent provenance or collision proof.
+ */
+export async function verifyGitSha1Backend(
+  expectedVersion: string,
+  ports: GitSha1BackendPorts,
+): Promise<GitSha1BackendEvidence> {
+  assertGitReaderVersion(expectedVersion);
+  const executable = await ports.identifyExecutable();
+  if (!executable.name || path.basename(executable.name) !== executable.name
+    || !Number.isSafeInteger(executable.sizeBytes) || executable.sizeBytes <= 0
+    || !/^[0-9a-f]{64}$/i.test(executable.sha256)) {
+    throw new OutboundContentError('trusted Git executable identity is unavailable');
+  }
+  let reportOutput: string;
+  try {
+    reportOutput = await ports.getBuildOptions();
+  } catch {
+    throw new OutboundContentError('Git SHA-1 backend self-report is unavailable');
+  }
+  const selfReport = parseGitSha1BackendSelfReport(expectedVersion, reportOutput);
+  return {
+    executable,
+    ...selfReport,
+  };
+}
+
+async function identifyTrustedGitExecutable(executablePath: string): Promise<GitExecutableIdentity> {
+  const handle = await fs.open(executablePath, 'r');
+  try {
+    const before = await handle.stat();
+    if (!before.isFile() || before.size <= 0 || before.size > MAX_GIT_EXECUTABLE_BYTES) {
+      throw new OutboundContentError('trusted Git executable identity is unavailable');
+    }
+    const digest = createHash('sha256');
+    const buffer = Buffer.alloc(64 * 1024);
+    let offset = 0;
+    while (offset < before.size) {
+      const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, before.size - offset), offset);
+      if (bytesRead <= 0) {
+        throw new OutboundContentError('trusted Git executable changed during identity collection');
+      }
+      digest.update(buffer.subarray(0, bytesRead));
+      offset += bytesRead;
+    }
+    const after = await handle.stat();
+    if (after.size !== before.size || after.mtimeMs !== before.mtimeMs) {
+      throw new OutboundContentError('trusted Git executable changed during identity collection');
+    }
+    return {
+      name: path.basename(executablePath),
+      sizeBytes: before.size,
+      sha256: digest.digest('hex'),
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
+async function getGitExecutableVersion(
+  workDir: string,
+  executable: string,
+  timeoutMs: number,
+): Promise<string> {
+  const version = (await execGit(workDir, executable, ['--version'], 256, timeoutMs))
+    .toString('ascii').trim();
+  assertGitReaderVersion(version);
+  return version;
+}
+
 async function assertGitExecutableVersion(
   workDir: string,
   executable: string,
   timeoutMs: number,
 ): Promise<void> {
-  const version = (await execGit(workDir, executable, ['--version'], 256, timeoutMs))
-    .toString('ascii').trim();
-  assertGitReaderVersion(version);
+  await getGitExecutableVersion(workDir, executable, timeoutMs);
 }
 
 const PROCESS_TREE_TERMINATION_TIMEOUT_MS = 5_000;
@@ -404,6 +544,7 @@ export type SnapshotRepoOptions = {
   gitExecutable?: string;
   timeoutMs?: number;
   afterCommitSelected?: (commitSha: string) => void | Promise<void>;
+  onGitBackendEvidence?: (evidence: GitSha1BackendEvidence) => void;
 };
 type CommitTreeDirectory = {
   directories: Map<string, CommitTreeDirectory>;
@@ -470,7 +611,7 @@ export async function ensureRepo(workDir: string): Promise<SimpleGit> {
   const absoluteWorkDir = path.resolve(workDir);
   await fs.mkdir(absoluteWorkDir, { recursive: true });
   const executable = await resolveTrustedGitExecutable(absoluteWorkDir, config.GIT_EXECUTABLE_PATH);
-  await assertGitExecutableVersion(os.tmpdir(), executable, GIT_OBJECT_READ_TIMEOUT_MS);
+  const version = await getGitExecutableVersion(os.tmpdir(), executable, GIT_OBJECT_READ_TIMEOUT_MS);
   let repositoryExists = true;
   try {
     await fs.lstat(path.join(absoluteWorkDir, '.git'));
@@ -481,6 +622,7 @@ export async function ensureRepo(workDir: string): Promise<SimpleGit> {
     repositoryExists = false;
   }
   if (!repositoryExists) {
+    // The remote object format is unknown until clone completes; SHA-256 fresh clones remain supported.
     await execGit(os.tmpdir(), executable, [
       'clone',
       '--depth=1',
@@ -492,28 +634,44 @@ export async function ensureRepo(workDir: string): Promise<SimpleGit> {
     ], 1_000_000, GIT_OBJECT_READ_TIMEOUT_MS);
   }
   await assertRepositoryObjectStoreIsLocal(absoluteWorkDir, executable, GIT_OBJECT_READ_TIMEOUT_MS);
-  const branchRef = `refs/remotes/jackhammer/${config.BASE_BRANCH}`;
-  await execGit(absoluteWorkDir, executable, ['check-ref-format', `refs/heads/${config.BASE_BRANCH}`], 4_096, GIT_OBJECT_READ_TIMEOUT_MS);
-  await execGit(absoluteWorkDir, executable, [
-    'fetch',
-    '--no-tags',
-    '--depth=1',
-    config.REPO_URL,
-    `+refs/heads/${config.BASE_BRANCH}:${branchRef}`,
-  ], 64_000, GIT_OBJECT_READ_TIMEOUT_MS);
-  const commitSha = (await execGit(
+  const format = await getRepositoryObjectFormat(
     absoluteWorkDir,
     executable,
-    ['rev-parse', '--verify', branchRef],
-    256,
     GIT_OBJECT_READ_TIMEOUT_MS,
-  )).toString('ascii').trim();
-  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(commitSha)) {
-    throw new OutboundContentError('required repository source identity is missing or unreadable');
-  }
-  await execGit(absoluteWorkDir, executable, ['update-ref', `refs/heads/${config.BASE_BRANCH}`, commitSha], 4_096, GIT_OBJECT_READ_TIMEOUT_MS);
-  await execGit(absoluteWorkDir, executable, ['symbolic-ref', 'HEAD', `refs/heads/${config.BASE_BRANCH}`], 4_096, GIT_OBJECT_READ_TIMEOUT_MS);
-  return createTrustedGit(absoluteWorkDir);
+  );
+  return runAfterGitSha1BackendQualification(
+    format,
+    () => collectGitSha1BackendEvidence(
+      absoluteWorkDir,
+      executable,
+      version,
+      GIT_OBJECT_READ_TIMEOUT_MS,
+    ),
+    async () => {
+      const branchRef = `refs/remotes/jackhammer/${config.BASE_BRANCH}`;
+      await execGit(absoluteWorkDir, executable, ['check-ref-format', `refs/heads/${config.BASE_BRANCH}`], 4_096, GIT_OBJECT_READ_TIMEOUT_MS);
+      await execGit(absoluteWorkDir, executable, [
+        'fetch',
+        '--no-tags',
+        '--depth=1',
+        config.REPO_URL,
+        `+refs/heads/${config.BASE_BRANCH}:${branchRef}`,
+      ], 64_000, GIT_OBJECT_READ_TIMEOUT_MS);
+      const commitSha = (await execGit(
+        absoluteWorkDir,
+        executable,
+        ['rev-parse', '--verify', branchRef],
+        256,
+        GIT_OBJECT_READ_TIMEOUT_MS,
+      )).toString('ascii').trim();
+      if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(commitSha)) {
+        throw new OutboundContentError('required repository source identity is missing or unreadable');
+      }
+      await execGit(absoluteWorkDir, executable, ['update-ref', `refs/heads/${config.BASE_BRANCH}`, commitSha], 4_096, GIT_OBJECT_READ_TIMEOUT_MS);
+      await execGit(absoluteWorkDir, executable, ['symbolic-ref', 'HEAD', `refs/heads/${config.BASE_BRANCH}`], 4_096, GIT_OBJECT_READ_TIMEOUT_MS);
+      return createTrustedGit(absoluteWorkDir);
+    },
+  );
 }
 
 function isIgnored(relativePath: string, rules: readonly IgnoreRule[]): boolean {
@@ -581,9 +739,8 @@ export async function verifyGitObjectContentWithGit(
   format: GitObjectFormat,
   timeoutMs: number,
 ): Promise<void> {
-  let output: Buffer;
-  try {
-    output = await runGitWithInput(
+  return verifyGitObjectContentWithHashObject(objectId, type, content, format, async () => {
+    const output = await runGitWithInput(
       workDir,
       executable,
       ['hash-object', '-t', type, '--stdin'],
@@ -592,13 +749,26 @@ export async function verifyGitObjectContentWithGit(
       timeoutMs,
       'Git-native object identity validation failed',
     );
+    return output.toString('ascii').trim();
+  });
+}
+
+export async function verifyGitObjectContentWithHashObject(
+  objectId: string,
+  type: GitObject['type'],
+  content: Buffer,
+  format: GitObjectFormat,
+  hashObject: () => Promise<string>,
+): Promise<void> {
+  let nativeObjectId: string;
+  try {
+    nativeObjectId = await hashObject();
   } catch (error) {
     if (error instanceof TrustedGitCommandError) {
       throw new OutboundContentError('Git-native object integrity verification failed');
     }
     throw error;
   }
-  const nativeObjectId = output.toString('ascii').trim();
   if (!objectIdPattern(format).test(nativeObjectId) || nativeObjectId !== objectId) {
     throw new OutboundContentError('Git-native object identity is invalid');
   }
@@ -1057,6 +1227,42 @@ async function assertRepositoryObjectStoreIsLocal(
   }
 }
 
+async function getRepositoryObjectFormat(
+  workDir: string,
+  executable: string,
+  timeoutMs: number,
+): Promise<GitObjectFormat> {
+  const formatName = (await execGit(
+    workDir,
+    executable,
+    ['rev-parse', '--show-object-format=storage'],
+    128,
+    timeoutMs,
+  )).toString('ascii').trim();
+  if (formatName !== 'sha1' && formatName !== 'sha256') {
+    throw new OutboundContentError('repository uses an unsupported Git object format');
+  }
+  return formatName;
+}
+
+async function collectGitSha1BackendEvidence(
+  workDir: string,
+  executable: string,
+  version: string,
+  timeoutMs: number,
+): Promise<GitSha1BackendEvidence> {
+  return verifyGitSha1Backend(version, {
+    identifyExecutable: () => identifyTrustedGitExecutable(executable),
+    getBuildOptions: async () => (await execGit(
+      workDir,
+      executable,
+      ['--version', '--build-options'],
+      8_192,
+      timeoutMs,
+    )).toString('utf8'),
+  });
+}
+
 async function walkCommitTree(
   workDir: string,
   executable: string,
@@ -1179,19 +1385,14 @@ export async function snapshotRepo(
     workDir,
     options.gitExecutable ?? config.GIT_EXECUTABLE_PATH,
   );
-  await assertGitExecutableVersion(workDir, executable, timeoutMs);
+  const version = await getGitExecutableVersion(workDir, executable, timeoutMs);
   await assertRepositoryObjectStoreIsLocal(workDir, executable, timeoutMs);
-  const formatName = (await execGit(
-    workDir,
-    executable,
-    ['rev-parse', '--show-object-format=storage'],
-    128,
-    timeoutMs,
-  )).toString('ascii').trim();
-  if (formatName !== 'sha1' && formatName !== 'sha256') {
-    throw new OutboundContentError('repository uses an unsupported Git object format');
-  }
-  const format: GitObjectFormat = formatName;
+  const format = await getRepositoryObjectFormat(workDir, executable, timeoutMs);
+  const evidence = await qualifyGitSha1Backend(
+    format,
+    () => collectGitSha1BackendEvidence(workDir, executable, version, timeoutMs),
+  );
+  if (evidence) options.onGitBackendEvidence?.(evidence);
   let sha: string;
   try {
     sha = (await execGit(

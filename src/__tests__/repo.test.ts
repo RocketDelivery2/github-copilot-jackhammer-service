@@ -12,13 +12,18 @@ import {
   assertGitReaderVersion,
   createGitChildEnvironment,
   createTrustedGit,
+  parseGitSha1BackendSelfReport,
   resolveTrustedGitExecutable,
+  runAfterGitSha1BackendQualification,
   runTrustedGitCommand,
   snapshotRepo,
   terminateProcessTree,
+  TrustedGitCommandError,
   verifyCommitBlobContent,
+  verifyGitObjectContentWithHashObject,
   verifyGitObjectContentWithGit,
   verifyGitObjectContent,
+  verifyGitSha1Backend,
 } from '../repo.js';
 import type { RepoSnapshot } from '../types.js';
 import {
@@ -217,6 +222,121 @@ describe('outbound repository safety', () => {
     assert.doesNotThrow(() => assertGitReaderVersion('git version 2.39.3 (Apple Git-146)'));
   });
 
+  it('gates SHA-1 work on an exact Git backend self-report', async () => {
+    const version = 'git version 2.56.1.windows.1';
+    const identity = {
+      name: 'git.exe',
+      sizeBytes: 44_872,
+      sha256: 'a'.repeat(64),
+    };
+    const scenarios = [
+      {
+        report: `${version}\ncpu: x86_64`,
+        reason: /self-report is missing/,
+      },
+      {
+        report: `${version}\nSHA-1: SHA1_DC\nSHA-1: SHA1_FAST`,
+        reason: /self-report is conflicting/,
+      },
+      {
+        report: `${version}\nSHA-1: SHA1_FAST`,
+        reason: /self-report is unknown/,
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      const downstream = { objectReads: 0, providerCalls: 0, writes: 0 };
+      const ports = {
+        identifyExecutable: async () => identity,
+        getBuildOptions: async () => scenario.report,
+      };
+      await assert.rejects(
+        () => runAfterGitSha1BackendQualification(
+          'sha1',
+          () => verifyGitSha1Backend(version, ports),
+          async () => {
+            downstream.objectReads += 1;
+            downstream.providerCalls += 1;
+            downstream.writes += 1;
+          },
+        ),
+        scenario.reason,
+      );
+      assert.deepEqual(downstream, { objectReads: 0, providerCalls: 0, writes: 0 });
+    }
+
+    const unsupportedVersionPorts = {
+      identifyExecutable: async () => {
+        throw new Error('must not inspect an unsupported backend');
+      },
+      getBuildOptions: async () => {
+        throw new Error('must not inspect an unsupported backend');
+      },
+    };
+    const unsupportedDownstream = { objectReads: 0, providerCalls: 0, writes: 0 };
+    await assert.rejects(
+      () => runAfterGitSha1BackendQualification(
+        'sha1',
+        () => verifyGitSha1Backend('git version 2.28.9', unsupportedVersionPorts),
+        async () => {
+          unsupportedDownstream.objectReads += 1;
+          unsupportedDownstream.providerCalls += 1;
+          unsupportedDownstream.writes += 1;
+        },
+      ),
+      /Git >= 2\.29\.0/,
+    );
+    assert.deepEqual(unsupportedDownstream, { objectReads: 0, providerCalls: 0, writes: 0 });
+
+    const evidence = await verifyGitSha1Backend(version, {
+      identifyExecutable: async () => identity,
+      getBuildOptions: async () => [
+        version,
+        'cpu: x86_64',
+        'shell-path: C:\\Program Files\\Git\\bin\\sh.exe',
+        'SHA-1: SHA1_DC',
+        'SHA-256: SHA256_BLK',
+      ].join('\n'),
+    });
+    assert.equal(evidence.sha1Backend, 'SHA1_DC');
+    assert.equal(evidence.executable.sha256, identity.sha256);
+    assert.deepEqual(evidence.buildOptions, [
+      version,
+      'cpu: x86_64',
+      'shell-path: <redacted>',
+      'SHA-1: SHA1_DC',
+      'SHA-256: SHA256_BLK',
+    ]);
+    const acceptedDownstream = { objectReads: 0, providerCalls: 0, writes: 0 };
+    await runAfterGitSha1BackendQualification(
+      'sha1',
+      async () => evidence,
+      async evidenceForSha1 => {
+        assert.equal(evidenceForSha1?.sha1Backend, 'SHA1_DC');
+        acceptedDownstream.objectReads += 1;
+        acceptedDownstream.providerCalls += 1;
+        acceptedDownstream.writes += 1;
+      },
+    );
+    assert.deepEqual(acceptedDownstream, { objectReads: 1, providerCalls: 1, writes: 1 });
+
+    let sha256QualificationCalls = 0;
+    let sha256ContinuationCalls = 0;
+    await runAfterGitSha1BackendQualification(
+      'sha256',
+      async () => {
+        sha256QualificationCalls += 1;
+        throw new Error('SHA-256 must not use the SHA-1 gate');
+      },
+      async evidenceForSha256 => {
+        assert.equal(evidenceForSha256, undefined);
+        sha256ContinuationCalls += 1;
+      },
+    );
+    assert.equal(sha256QualificationCalls, 0);
+    assert.equal(sha256ContinuationCalls, 1);
+  });
+
   it('uses Git-native hash-object to validate selected SHA-1 objects', async () => {
     await withFixture(async root => {
       await fs.writeFile(path.join(root, 'README.md'), '# Native SHA-1 validation');
@@ -235,16 +355,66 @@ describe('outbound repository safety', () => {
     });
   });
 
+  it('stops outbound and write ports when native hash-object fails after content read', async () => {
+    const content = Buffer.from('already-read object content');
+    const objectId = createHash('sha1')
+      .update(`blob ${content.length}\0`, 'ascii')
+      .update(content)
+      .digest('hex');
+    const downstream = { objectReads: 0, providerCalls: 0, writes: 0 };
+    const run = async (): Promise<void> => {
+      downstream.objectReads += 1;
+      await verifyGitObjectContentWithHashObject(
+        objectId,
+        'blob',
+        content,
+        'sha1',
+        async () => {
+          throw new TrustedGitCommandError('simulated hash-object failure', 1);
+        },
+      );
+      downstream.providerCalls += 1;
+      downstream.writes += 1;
+    };
+
+    await assert.rejects(run, /Git-native object integrity verification failed/);
+    assert.deepEqual(downstream, { objectReads: 1, providerCalls: 0, writes: 0 });
+  });
+
   it('snapshots the actual JackHammer repository through the Git object reader', async () => {
     const temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'jackhammer-real-repo-'));
     const cloneRoot = path.join(temporaryRoot, 'repository');
     try {
       await simpleGit(os.tmpdir()).clone(process.cwd(), cloneRoot, ['--local', '--no-hardlinks', '--no-checkout']);
-      const snapshot = await snapshotRepo(cloneRoot, await createTrustedGit(cloneRoot));
+      let recordedEvidence: {
+        executableSha256: string;
+        sizeBytes: number;
+        backend: string;
+        buildOptions: string[];
+      } | undefined;
+      const snapshot = await snapshotRepo(cloneRoot, await createTrustedGit(cloneRoot), {
+        onGitBackendEvidence: evidence => {
+          recordedEvidence = {
+            executableSha256: evidence.executable.sha256,
+            sizeBytes: evidence.executable.sizeBytes,
+            backend: evidence.sha1Backend,
+            buildOptions: evidence.buildOptions,
+          };
+        },
+      });
       assert.equal(snapshot.commitSha.length === 40 || snapshot.commitSha.length === 64, true);
       assert.ok(snapshot.files.length > 0);
       assert.equal(snapshot.coverage?.selectedTextFileCount, snapshot.files.length);
       assert.ok(snapshot.coverage?.eligibleTextFileCount >= snapshot.files.length);
+      if (snapshot.commitSha.length === 40) {
+        assert.ok(recordedEvidence);
+        assert.match(recordedEvidence.executableSha256, /^[0-9a-f]{64}$/);
+        assert.ok(recordedEvidence.sizeBytes > 0);
+        assert.equal(recordedEvidence.backend, 'SHA1_DC');
+        assert.ok(recordedEvidence.buildOptions.includes('SHA-1: SHA1_DC'));
+      } else {
+        assert.equal(recordedEvidence, undefined);
+      }
     } finally {
       await fs.rm(temporaryRoot, { recursive: true, force: true });
     }
@@ -737,6 +907,39 @@ describe('outbound repository safety', () => {
         () => snapshotRepo(root, git, { gitExecutable: missingExecutable }),
         /trusted absolute Git executable is unavailable/,
       );
+    });
+  });
+
+  it('rejects untrusted executable selection before provider or write ports', async () => {
+    await withFixture(async root => {
+      await fs.writeFile(path.join(root, 'README.md'), '# Safe project');
+      await fs.writeFile(path.join(root, 'untrusted-git.exe'), 'not a Git executable');
+      const git = await commitFixture(root);
+      const selections = [
+        { executable: 'git', reason: /absolute path/ },
+        {
+          executable: path.join(root, 'untrusted-git.exe'),
+          reason: /trusted Git executable must be outside the repository/,
+        },
+      ];
+
+      for (const selection of selections) {
+        const downstream = { commitSelection: 0, providerCalls: 0, writes: 0 };
+        const run = async (): Promise<void> => {
+          const snapshot = await snapshotRepo(root, git, {
+            gitExecutable: selection.executable,
+            afterCommitSelected: () => {
+              downstream.commitSelection += 1;
+            },
+          });
+          downstream.providerCalls += 1;
+          downstream.writes += 1;
+          assert.ok(snapshot.files.length > 0);
+        };
+
+        await assert.rejects(run, selection.reason);
+        assert.deepEqual(downstream, { commitSelection: 0, providerCalls: 0, writes: 0 });
+      }
     });
   });
 
