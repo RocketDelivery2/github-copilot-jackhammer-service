@@ -191,6 +191,22 @@ export function assertGitReaderVersion(versionText: string): void {
   }
 }
 
+function assertGitSha1QualificationVersion(versionText: string): void {
+  assertGitReaderVersion(versionText);
+  const match = /^git version (\d+)\.(\d+)\.(\d+)(?:[.-].*| \([^)]+\))?$/.exec(versionText.trim());
+  if (!match) {
+    throw new OutboundContentError('Git version is unrecognized; SHA-1 backend qualification cannot be verified');
+  }
+  const [, majorText, minorText] = match;
+  const major = Number(majorText);
+  const minor = Number(minorText);
+  if (major < 2 || (major === 2 && minor < 50)) {
+    throw new OutboundContentError(
+      'Git >= 2.50.0 is required for SHA-1 backend qualification',
+    );
+  }
+}
+
 export function parseGitSha1BackendSelfReport(
   expectedVersion: string,
   output: string,
@@ -200,7 +216,7 @@ export function parseGitSha1BackendSelfReport(
   if (lines.length === 0 || lines[0] !== expectedVersion || versionLines.length !== 1) {
     throw new OutboundContentError('Git SHA-1 backend self-report is missing or conflicting');
   }
-  assertGitReaderVersion(lines[0]);
+  assertGitSha1QualificationVersion(lines[0]);
   const backendLines = lines.filter(line => /^SHA-1\s*:/i.test(line));
   if (backendLines.length === 0) {
     throw new OutboundContentError('Git SHA-1 backend self-report is missing');
@@ -234,7 +250,7 @@ export async function verifyGitSha1Backend(
   expectedVersion: string,
   ports: GitSha1BackendPorts,
 ): Promise<GitSha1BackendEvidence> {
-  assertGitReaderVersion(expectedVersion);
+  assertGitSha1QualificationVersion(expectedVersion);
   const executable = await ports.identifyExecutable();
   if (!executable.name || path.basename(executable.name) !== executable.name
     || !Number.isSafeInteger(executable.sizeBytes) || executable.sizeBytes <= 0

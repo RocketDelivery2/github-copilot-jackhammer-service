@@ -222,6 +222,45 @@ describe('outbound repository safety', () => {
     assert.doesNotThrow(() => assertGitReaderVersion('git version 2.39.3 (Apple Git-146)'));
   });
 
+  it('requires Git 2.50 for SHA-1 qualification without raising the object-format floor', async () => {
+    const olderVersion = 'git version 2.49.9';
+    const olderReport = `${olderVersion}\nSHA-1: SHA1_DC`;
+    assert.doesNotThrow(() => assertGitReaderVersion(olderVersion));
+    assert.throws(
+      () => parseGitSha1BackendSelfReport(olderVersion, olderReport),
+      /Git >= 2\.50\.0 is required for SHA-1 backend qualification/,
+    );
+
+    let identityCalls = 0;
+    await assert.rejects(
+      () => verifyGitSha1Backend(olderVersion, {
+        identifyExecutable: async () => {
+          identityCalls += 1;
+          return { name: 'git.exe', sizeBytes: 1, sha256: 'a'.repeat(64) };
+        },
+        getBuildOptions: async () => olderReport,
+      }),
+      /Git >= 2\.50\.0 is required for SHA-1 backend qualification/,
+    );
+    assert.equal(identityCalls, 0);
+
+    const boundaryVersion = 'git version 2.50.0';
+    const boundaryReport = `${boundaryVersion}\nSHA-1: SHA1_DC`;
+    assert.doesNotThrow(
+      () => parseGitSha1BackendSelfReport(boundaryVersion, boundaryReport),
+    );
+    const evidence = await verifyGitSha1Backend(boundaryVersion, {
+      identifyExecutable: async () => ({
+        name: 'git.exe',
+        sizeBytes: 1,
+        sha256: 'a'.repeat(64),
+      }),
+      getBuildOptions: async () => boundaryReport,
+    });
+    assert.equal(evidence.version, boundaryVersion);
+    assert.equal(evidence.sha1Backend, 'SHA1_DC');
+  });
+
   it('gates SHA-1 work on an exact Git backend self-report', async () => {
     const version = 'git version 2.56.1.windows.1';
     const identity = {
