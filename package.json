@@ -28,6 +28,7 @@
     "start": "node dist/index.js",
     "build": "tsc -p tsconfig.json",
     "test": "node scripts/run-tests.mjs",
+    "qa:offline": "node scripts/run-offline-qa.mjs",
     "lint": "tsc -p tsconfig.json --noEmit",
     "bench:rebalance": "tsx scripts/bench-rebalance.ts",
     "benchmark:skill-selection": "node --import tsx scripts/benchmarks/skill-selection-hotspots.mjs",

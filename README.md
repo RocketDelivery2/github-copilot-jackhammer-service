@@ -90,6 +90,37 @@ See [`docs/NEXT_STEPS.md`](./docs/NEXT_STEPS.md) for the full ordered workflow:
 
 ---
 
+## Offline QA (Q1)
+
+Run `npm run qa:offline` (Windows: `npm.cmd run qa:offline`) after dependencies
+are installed. Q1 supports Node 22 on Windows and Linux and reuses the existing
+Node test runner with deterministic fake provider adapters and mock planner,
+Codex, and Copilot ports. It does not invoke the production CLI or expose
+production GitHub mutation ports.
+
+The command writes a sanitized JSON manifest to a newly created directory in
+the operating system's temporary directory and prints its path. Schema version
+3 records the exact source commit, fixture version, platform and Node version,
+per-scenario pass/fail/skip results, explicit fake-fixture provider counts, plus
+error and recovery outcomes. It records process-wide real-provider and GitHub
+write totals as unmeasured (`null`); the fixture assertion only verifies that
+its injected port object contains the expected planner, Codex, and Copilot
+ports. A passing manifest requires a clean working tree before and after the
+test run so the reported source commit identifies the tested source. Expected
+network-denial probes and local test-runner IPC are counted separately from
+unexpected outbound attempts.
+
+CI runs the same lane on `ubuntu-latest` and `windows-latest` with read-only
+repository permissions. Dependency installation and CI bootstrap require
+network access before tests start. During QA, instrumented Node fetch,
+HTTP(S)/HTTP2, DNS module and resolver instance methods (including promise
+resolvers), TCP/TLS and UDP entry points are blocked in the test process. Local
+IPC is permitted. Worker threads, child processes started with a custom
+environment, direct `process.binding()` calls, native addons, and native
+transports are outside this instrumented boundary. It is not an OS-level
+network sandbox and does not qualify production provider/GitHub integration or
+arbitrary unpatched transports.
+
 ## Environment variables
 
 See [`.env.example`](./.env.example) for the full reference.
