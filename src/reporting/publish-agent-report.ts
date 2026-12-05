@@ -2,9 +2,17 @@ import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { decodeReportUtf8, isReportAgent, redactUntrustedText, type ReportAgent } from './report-document.js';
+import {
+  decodeReportUtf8,
+  isReportAgent,
+  parseAgentReport,
+  redactUntrustedText,
+  ReportDocumentError,
+  type ReportAgent,
+} from './report-document.js';
 import { publishAgentReportCore, type PublishFailure, type PublishResult } from './publish-agent-report-core.js';
 
 export const PUBLISHER_REPOSITORY = 'RocketDelivery2/github-copilot-jackhammer-service';
@@ -88,6 +96,40 @@ async function main(): Promise<void> {
     return;
   }
 
+  let fields;
+  try {
+    fields = parseAgentReport(reportUtf8, values.agent);
+  } catch (error) {
+    emit(documentFailure(error));
+    return;
+  }
+  if (fields.TASK_ID !== values['task-id']) {
+    emit(failure('REPORT_INVALID', 'TASK_ID argument does not match the report.'));
+    return;
+  }
+
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    emit(failure('SUPERVISION_REQUIRED', 'Agent report publication requires an interactive operator to review and confirm the report.'));
+    return;
+  }
+  const confirmation = `PUBLISH ${values.agent} ${fields.TASK_ID}`;
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  let answer: string;
+  try {
+    answer = await prompt.question(
+      `\nNo independent agent identity is available. Review the selected report. `
+      + `Confirm supervised publication to ${PUBLISHER_REPOSITORY} on branch `
+      + `jh-agent-report-${values.agent} for TASK_ID ${fields.TASK_ID}.\n`
+      + `Type "${confirmation}" to continue: `,
+    );
+  } finally {
+    prompt.close();
+  }
+  if (!isSupervisedOperatorConfirmation(true, answer, values.agent, fields.TASK_ID)) {
+    emit(failure('OPERATOR_CONFIRMATION_REQUIRED', 'Operator confirmation did not match the displayed report identity.'));
+    return;
+  }
+
   // Recheck the effective URLs immediately before invoking the object-only publisher.
   const destinationAgain = await validateProductionDestination(process.cwd());
   if (!destinationAgain.ok) {
@@ -108,6 +150,15 @@ async function main(): Promise<void> {
   } finally {
     await rm(scratchDir, { recursive: true, force: true });
   }
+}
+
+export function isSupervisedOperatorConfirmation(
+  interactive: boolean,
+  answer: string,
+  agent: ReportAgent,
+  taskId: string,
+): boolean {
+  return interactive && answer.trim() === `PUBLISH ${agent} ${taskId}`;
 }
 
 function effectiveRemoteUrls(cwd: string, args: string[]): string[] | null {
@@ -137,6 +188,11 @@ function isolatedGitEnvironment(): NodeJS.ProcessEnv {
 
 function failure(code: string, message: string): PublishFailure {
   return { ok: false, code, message: redactUntrustedText(message) };
+}
+
+function documentFailure(error: unknown): PublishFailure {
+  if (error instanceof ReportDocumentError) return failure(error.code, error.message);
+  return failure('REPORT_INVALID', 'Report could not be validated.');
 }
 
 function emit(result: PublishResult | PublishFailure): void {

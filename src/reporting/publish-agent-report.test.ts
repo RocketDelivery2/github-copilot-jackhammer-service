@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import {
   PUBLISHER_CANONICAL_REMOTE,
   PUBLISHER_REPOSITORY,
   PUBLISHER_REPOSITORY_ID,
+  isSupervisedOperatorConfirmation,
   validateProductionDestination,
 } from './publish-agent-report.js';
 
@@ -170,6 +171,33 @@ test('rejects credentials and mismatched repository reports before any remote re
   } finally {
     await cleanup();
   }
+});
+
+test('rejects cross-agent identity claims before creating scratch state or querying remote refs', async () => {
+  const { remote, root, cleanup } = await bareRemote();
+  const scratch = path.join(root, 'cross-agent-scratch');
+  try {
+    const mainBefore = remoteRef(remote, 'main');
+    const result = await publish(remote, scratch, 'JH-CROSS-AGENT', '2026-12-04T06:12:00Z', {
+      agent: 'codex',
+      reportUtf8: report('grok', 'JH-CROSS-AGENT', '2026-12-04T06:12:00Z'),
+    });
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.code, 'AGENT_NOT_ALLOWED');
+    assert.equal(existsSync(scratch), false);
+    assert.equal(remoteRef(remote, 'main'), mainBefore);
+    assert.equal(remoteRef(remote, 'jh-agent-report-codex'), null);
+    assert.equal(remoteRef(remote, 'jh-agent-report-grok'), null);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('requires an interactive exact report identity confirmation for supervised publication', () => {
+  assert.equal(isSupervisedOperatorConfirmation(false, 'PUBLISH grok JH-OK', 'grok', 'JH-OK'), false);
+  assert.equal(isSupervisedOperatorConfirmation(true, 'PUBLISH grok JH-OTHER', 'grok', 'JH-OK'), false);
+  assert.equal(isSupervisedOperatorConfirmation(true, 'PUBLISH codex JH-OK', 'grok', 'JH-OK'), false);
+  assert.equal(isSupervisedOperatorConfirmation(true, 'PUBLISH grok JH-OK', 'grok', 'JH-OK'), true);
 });
 
 test('rejects every GitHub token family embedded in report text without creating a report ref', async () => {

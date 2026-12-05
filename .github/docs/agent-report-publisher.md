@@ -43,3 +43,27 @@ for Commander decisions and is not an exactly-once guarantee.
 The production command does not accept an arbitrary `--remote`. The internal
 Git-object publication core accepts local bare repositories for offline tests;
 that test seam is not exposed through the production CLI.
+
+## Agent identity boundary
+
+The CLI `--agent` value and the report's `AGENT` field are claims. The publisher
+requires them to match, but it has no trusted launcher, per-agent credential, or
+independently enforced caller identity that can authenticate which agent supplied
+the report. It must not be used for unattended agent publication.
+
+The production CLI is restricted to supervised operator invocation: it refuses
+non-interactive execution and requires the operator to review the selected report
+and type an exact confirmation containing its claimed agent and task ID. This is
+a human supervision checkpoint, not cryptographic agent authentication. The
+internal core remains a test seam and is not an authorization boundary; do not
+give unattended agents direct code execution access to it.
+
+The application generates and pushes only the report branch associated with the
+claimed agent. That is an application-level restriction. It does not restrict a
+GitHub credential at the server, and does not stop another client using that
+credential from writing other branches. Per-agent server-enforced branch
+authorization requires a separate trusted credential or launcher design.
+
+The separate GOV-001 repository governance finding remains outside this change.
+This PR does not alter branch protection, required checks or reviews, force-push
+settings, Actions settings, or repository permissions.
