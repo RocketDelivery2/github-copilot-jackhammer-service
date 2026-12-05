@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto';
+
 export const REPORT_AGENTS = ['claude', 'codex', 'grok', 'copilot'] as const;
+export const MAX_REPORT_PAYLOAD_BYTES = 256 * 1024;
 
 export type ReportAgent = (typeof REPORT_AGENTS)[number];
 
@@ -24,6 +27,13 @@ export const REQUIRED_REPORT_FIELDS = [
 export type RequiredReportField = (typeof REQUIRED_REPORT_FIELDS)[number];
 
 export type AgentReportFields = Record<RequiredReportField, string>;
+
+export type PreparedAgentReport = Readonly<{
+  fields: AgentReportFields;
+  text: string;
+  sha256: string;
+  byteLength: number;
+}>;
 
 const TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
@@ -58,6 +68,7 @@ export type ReportDocumentErrorCode =
   | 'TASK_ID_INVALID'
   | 'REPORT_INVALID'
   | 'SANITIZATION_REJECTED'
+  | 'REPORT_TOO_LARGE'
   | 'UTF8_INVALID';
 
 export class ReportDocumentError extends Error {
@@ -117,6 +128,40 @@ export function decodeReportUtf8(bytes: Uint8Array): string {
   } catch {
     throw new ReportDocumentError('UTF8_INVALID', 'Report is not valid UTF-8.');
   }
+}
+
+export function prepareAgentReport(
+  bytes: Uint8Array,
+  expectedAgent: ReportAgent,
+  expectedTaskId: string,
+): PreparedAgentReport {
+  if (bytes.byteLength > MAX_REPORT_PAYLOAD_BYTES) {
+    throw new ReportDocumentError('REPORT_TOO_LARGE', 'Report exceeds the configured payload limit.');
+  }
+  const decoded = decodeReportUtf8(bytes);
+  const normalized = `${decoded.replace(/\r\n?/g, '\n').replace(/\n+$/g, '')}\n`;
+  const fields = parseAgentReport(normalized, expectedAgent);
+  if (fields.TASK_ID !== expectedTaskId) {
+    throw new ReportDocumentError('REPORT_INVALID', 'TASK_ID argument does not match the report.');
+  }
+  const payload = Buffer.from(normalized, 'utf8');
+  if (payload.byteLength > MAX_REPORT_PAYLOAD_BYTES) {
+    throw new ReportDocumentError('REPORT_TOO_LARGE', 'Normalized report exceeds the configured payload limit.');
+  }
+  return Object.freeze({
+    fields: Object.freeze({ ...fields }),
+    text: normalized,
+    sha256: createHash('sha256').update(payload).digest('hex'),
+    byteLength: payload.byteLength,
+  });
+}
+
+export function escapeTerminalText(value: string): string {
+  return value.replace(/[\\\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, char => {
+    if (char === '\\') return '\\\\';
+    if (char === '\n') return '\\n';
+    return `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`;
+  });
 }
 
 export function renderAgentReport(fields: AgentReportFields, notes?: string): string {

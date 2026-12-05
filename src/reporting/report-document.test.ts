@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import {
   decodeReportUtf8,
+  escapeTerminalText,
   historyReportPath,
   parseAgentReport,
+  prepareAgentReport,
   redactUntrustedText,
   renderAgentReport,
   ReportDocumentError,
@@ -39,6 +42,27 @@ test('renders and parses a sanitized report', () => {
   const parsed = parseAgentReport(document, 'grok');
   assert.equal(parsed.AGENT, 'grok');
   assert.equal(parsed.OBSERVED_MAIN_SHA, SHA);
+});
+
+test('normalizes captured bytes before hashing the exact payload used for publication', () => {
+  const source = Buffer.from(`${renderAgentReport(fields()).replace(/\n/g, '\r\n')}\r\n`, 'utf8');
+  const prepared = prepareAgentReport(source, 'grok', 'JH-R018-GROK-AGENT-REPORTING');
+  const expected = Buffer.from(`${renderAgentReport(fields()).replace(/\n+$/g, '')}\n`, 'utf8');
+  assert.equal(prepared.text, expected.toString('utf8'));
+  assert.equal(prepared.byteLength, expected.byteLength);
+  assert.equal(prepared.sha256, createHash('sha256').update(expected).digest('hex'));
+  assert.equal(prepared.text.endsWith('\n\n'), false);
+});
+
+test('escapes terminal, control, and bidirectional formatting characters for review output', () => {
+  const escaped = escapeTerminalText('safe\\n literal\u001b[31mred\u202e text\nline');
+  assert.equal(escaped.includes('\u001b'), false);
+  assert.equal(escaped.includes('\u202e'), false);
+  assert.equal(escaped.includes('\n'), false);
+  assert.ok(escaped.includes('\\\\n literal'));
+  assert.ok(escaped.includes('\\nline'));
+  assert.match(escaped, /\\u001b/);
+  assert.match(escaped, /\\u202e/);
 });
 
 test('rejects another agent and unsafe task ids', () => {

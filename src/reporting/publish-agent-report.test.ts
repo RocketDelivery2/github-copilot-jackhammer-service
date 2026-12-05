@@ -5,28 +5,34 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { renderAgentReport, type AgentReportFields, type ReportAgent } from './report-document.js';
-import { interpretLsRemote, publishAgentReportCore, pushOutcomeIsConfirmed } from './publish-agent-report-core.js';
+import { prepareAgentReport, renderAgentReport, type AgentReportFields, type ReportAgent } from './report-document.js';
+import { inspectAgentReportPublicationState, interpretLsRemote, publishAgentReportCore, pushOutcomeIsConfirmed } from './publish-agent-report-core.js';
+import type { GitRunner } from './trusted-git.js';
 import {
   PUBLISHER_CANONICAL_REMOTE,
   PUBLISHER_REPOSITORY,
   PUBLISHER_REPOSITORY_ID,
-  isSupervisedOperatorConfirmation,
+  isPublicationConfirmation,
+  publicationConfirmation,
+  renderPublicationPrompt,
   validateProductionDestination,
 } from './publish-agent-report.js';
 
 const SHA = 'cbd6b4cecf5fba3b9cea2d469ea985223e222fc6';
 const REPORT_BRANCH = 'jh-agent-report-grok';
 
-function git(cwd: string, args: readonly string[], input?: Buffer | string): { stdout: string; stderr: string; status: number } {
+function git(cwd: string, args: readonly string[], input?: Buffer | string, extraEnv?: Record<string, string>): { stdout: string; stderr: string; status: number } {
   const result = spawnSync('git', ['-c', 'safe.directory=*', ...args], {
     cwd,
     encoding: 'utf8',
     input,
+    env: { ...process.env, ...extraEnv },
     maxBuffer: 8 * 1024 * 1024,
   });
   return { status: result.status ?? 1, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
 }
+
+const testGitRunner: GitRunner = (cwd, args, input, extraEnv) => git(cwd, args, input, extraEnv);
 
 function gitOk(cwd: string, args: readonly string[], input?: Buffer | string): string {
   const result = git(cwd, args, input);
@@ -77,6 +83,10 @@ async function publish(remoteUrl: string, scratchDir: string, taskId: string, ut
   reportUtf8?: string;
   beforeFetch?: () => void;
   beforePush?: () => void;
+  afterFinalSnapshotCheckBeforePush?: () => void;
+  revisionApproved?: boolean;
+  expectedSnapshot?: { mainSha: string; reportBranchSha: string | null; taskAlreadyPublished: boolean };
+  gitRunner?: GitRunner;
 } = {}) {
   const agent = options.agent ?? 'grok';
   return publishAgentReportCore({
@@ -85,8 +95,12 @@ async function publish(remoteUrl: string, scratchDir: string, taskId: string, ut
     reportUtf8: options.reportUtf8 ?? report(agent, taskId, utc),
     remoteUrl,
     scratchDir,
+    gitRunner: options.gitRunner ?? testGitRunner,
+    revisionApproved: options.revisionApproved,
+    expectedSnapshot: options.expectedSnapshot,
     beforeFetch: options.beforeFetch,
     beforePush: options.beforePush,
+    afterFinalSnapshotCheckBeforePush: options.afterFinalSnapshotCheckBeforePush,
   });
 }
 
@@ -193,11 +207,27 @@ test('rejects cross-agent identity claims before creating scratch state or query
   }
 });
 
-test('requires an interactive exact report identity confirmation for supervised publication', () => {
-  assert.equal(isSupervisedOperatorConfirmation(false, 'PUBLISH grok JH-OK', 'grok', 'JH-OK'), false);
-  assert.equal(isSupervisedOperatorConfirmation(true, 'PUBLISH grok JH-OTHER', 'grok', 'JH-OK'), false);
-  assert.equal(isSupervisedOperatorConfirmation(true, 'PUBLISH codex JH-OK', 'grok', 'JH-OK'), false);
-  assert.equal(isSupervisedOperatorConfirmation(true, 'PUBLISH grok JH-OK', 'grok', 'JH-OK'), true);
+test('confirmation binds the exact payload digest, repository, task identity, and observed refs', () => {
+  const prepared = prepareAgentReport(Buffer.from(report('grok', 'JH-OK', '2026-12-04T06:00:00Z')), 'grok', 'JH-OK');
+  const snapshot = { mainSha: SHA, reportBranchSha: null, taskAlreadyPublished: false };
+  const prompt = {
+    agent: 'grok' as const,
+    taskId: 'JH-OK',
+    file: 'report.md',
+    prepared,
+    snapshot,
+    revisionRequired: false,
+    confirmation: publicationConfirmation('grok', 'JH-OK', prepared, snapshot, false),
+  };
+  assert.equal(isPublicationConfirmation(false, prompt.confirmation, prompt), false);
+  assert.equal(isPublicationConfirmation(true, prompt.confirmation.replace(prepared.sha256, '0'.repeat(64)), prompt), false);
+  assert.equal(isPublicationConfirmation(true, prompt.confirmation.replace('JH-OK', 'JH-WRONG'), prompt), false);
+  assert.equal(isPublicationConfirmation(true, prompt.confirmation, prompt), true);
+  const rendered = renderPublicationPrompt(prompt);
+  assert.match(rendered, /SHA-256:/);
+  assert.match(rendered, /RocketDelivery2\/github-copilot-jackhammer-service/);
+  assert.match(rendered, /jh-agent-report-grok @ ABSENT/);
+  assert.ok(prompt.confirmation.includes(prepared.sha256));
 });
 
 test('rejects every GitHub token family embedded in report text without creating a report ref', async () => {
@@ -233,7 +263,12 @@ test('preserves immutable archive identities and permits a distinct timestamp re
     const duplicate = await publish(remote, path.join(root, 'duplicate'), 'JH-REVISE', '2026-12-04T06:20:00Z', { reportUtf8: report('grok', 'JH-REVISE', '2026-12-04T06:20:00Z', 'Conflicting duplicate.') });
     assert.equal(duplicate.ok, false);
     if (!duplicate.ok) assert.equal(duplicate.code, 'HISTORY_EXISTS');
-    const second = await publish(remote, path.join(root, 'rev-2'), 'JH-REVISE', '2026-12-04T06:21:00Z', { reportUtf8: report('grok', 'JH-REVISE', '2026-12-04T06:21:00Z', 'Revision two.') });
+    const beforeRevision = remoteRef(remote, REPORT_BRANCH);
+    const denied = await publish(remote, path.join(root, 'rev-denied'), 'JH-REVISE', '2026-12-04T06:21:00Z', { reportUtf8: report('grok', 'JH-REVISE', '2026-12-04T06:21:00Z', 'Revision two.') });
+    assert.equal(denied.ok, false);
+    if (!denied.ok) assert.equal(denied.code, 'REVISION_APPROVAL_REQUIRED');
+    assert.equal(remoteRef(remote, REPORT_BRANCH), beforeRevision);
+    const second = await publish(remote, path.join(root, 'rev-2'), 'JH-REVISE', '2026-12-04T06:21:00Z', { reportUtf8: report('grok', 'JH-REVISE', '2026-12-04T06:21:00Z', 'Revision two.'), revisionApproved: true });
     assert.equal(second.ok, true);
     if (!second.ok) return;
     const names = lsTreeEntries(remote, second.commit).map(line => line.slice(line.indexOf('\t') + 1));
@@ -241,6 +276,57 @@ test('preserves immutable archive identities and permits a distinct timestamp re
     assert(names.includes('agent-reports/grok/history/20261204T062100Z-JH-REVISE.md'));
     const latest = git(remote, ['show', `${second.commit}:agent-reports/grok/latest.md`]);
     assert.match(latest.stdout, /^WORK_COMPLETED: Revision two\.$/m);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('binds revision approval to the observed report branch and denies a stale snapshot', async () => {
+  const { remote, root, cleanup } = await bareRemote();
+  try {
+    const first = await publish(remote, path.join(root, 'snapshot-first'), 'JH-SNAPSHOT-REV', '2026-12-04T07:30:00Z');
+    assert.equal(first.ok, true);
+    const inspection = await inspectAgentReportPublicationState({
+      agent: 'grok',
+      taskId: 'JH-SNAPSHOT-REV',
+      utc: '2026-12-04T07:31:00Z',
+      remoteUrl: remote,
+      scratchDir: path.join(root, 'inspection'),
+      gitRunner: testGitRunner,
+    });
+    assert.equal(inspection.ok, true);
+    if (!inspection.ok) return;
+    assert.equal(inspection.snapshot.taskAlreadyPublished, true);
+    const before = remoteRef(remote, REPORT_BRANCH);
+    addConcurrentCommit(remote, root, REPORT_BRANCH, REPORT_BRANCH);
+    const stale = await publish(remote, path.join(root, 'stale-snapshot'), 'JH-SNAPSHOT-REV', '2026-12-04T07:31:00Z', {
+      expectedSnapshot: inspection.snapshot,
+      revisionApproved: true,
+    });
+    assert.equal(stale.ok, false);
+    if (!stale.ok) assert.equal(stale.code, 'REMOTE_STATE_CHANGED');
+    assert.notEqual(remoteRef(remote, REPORT_BRANCH), before);
+    assert.equal(git(remote, ['show', '-s', '--format=%s', `refs/heads/${REPORT_BRANCH}`]).stdout.trim(), 'concurrent write');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('refuses to show an operator approval prompt for a moving remote snapshot', async () => {
+  const { remote, root, cleanup } = await bareRemote();
+  try {
+    const inspection = await inspectAgentReportPublicationState({
+      agent: 'grok',
+      taskId: 'JH-INSPECT-RACE',
+      utc: '2026-12-04T07:32:00Z',
+      remoteUrl: remote,
+      scratchDir: path.join(root, 'inspection-race'),
+      gitRunner: testGitRunner,
+      afterFetchBeforeRecheck: () => addConcurrentCommit(remote, root, 'main', 'main'),
+    });
+    assert.equal(inspection.ok, false);
+    if (!inspection.ok) assert.equal(inspection.code, 'REMOTE_STATE_CHANGED');
+    assert.equal(remoteRef(remote, REPORT_BRANCH), null);
   } finally {
     await cleanup();
   }
@@ -352,7 +438,7 @@ test('fails closed when a fetched object is missing after a previously valid ref
       },
     });
     assert.equal(result.ok, false);
-    if (!result.ok) assert.equal(result.code, 'REMOTE_STATE_UNKNOWN');
+    if (!result.ok) assert.equal(result.code, 'GIT_FAILED');
     assert.equal(remoteRef(remote, REPORT_BRANCH), null);
   } finally {
     await cleanup();
@@ -397,6 +483,89 @@ test('rejects concurrent report-branch creation and divergence without overwriti
     if (!diverged.ok) assert.equal(diverged.code, 'REMOTE_DIVERGENCE');
     assert.notEqual(remoteRef(remote, REPORT_BRANCH), before);
     assert.equal(git(remote, ['show', '-s', '--format=%s', 'refs/heads/jh-agent-report-grok']).stdout.trim(), 'concurrent write');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('detects main movement after the final snapshot check and marks successful publication for reconciliation', async () => {
+  const { remote, root, cleanup } = await bareRemote();
+  try {
+    const observedMain = remoteRef(remote, 'main')!;
+    const result = await publish(remote, path.join(root, 'scratch-final-main-race'), 'JH-MAIN-FINAL-RACE', '2026-12-04T07:05:00Z', {
+      expectedSnapshot: { mainSha: observedMain, reportBranchSha: null, taskAlreadyPublished: false },
+      afterFinalSnapshotCheckBeforePush: () => addConcurrentCommit(remote, root, 'main', 'main'),
+    });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    if (!result.ok) return;
+    assert.equal(result.observedMainSha, observedMain);
+    assert.notEqual(result.currentMainSha, observedMain);
+    assert.equal(result.reconciliationRequired, true);
+    assert.equal(remoteRef(remote, 'main'), result.currentMainSha);
+    assert.equal(remoteRef(remote, REPORT_BRANCH), result.commit);
+    assert.equal(git(remote, ['show', '-s', '--format=%P', result.commit]).stdout.trim(), observedMain);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('reconciles an accepted push with a simulated client-side failure exactly once', async () => {
+  const { remote, root, cleanup } = await bareRemote();
+  let pushCalls = 0;
+  const acceptThenLoseClientResult: GitRunner = (cwd, args, input, extraEnv) => {
+    const result = testGitRunner(cwd, args, input, extraEnv);
+    if (args.includes('push')) {
+      pushCalls += 1;
+      return { ...result, status: 1, stderr: 'synthetic connection loss after server acceptance' };
+    }
+    return result;
+  };
+  try {
+    const result = await publish(remote, path.join(root, 'scratch-ambiguous-push'), 'JH-AMBIGUOUS-PUSH', '2026-12-04T07:06:00Z', {
+      gitRunner: acceptThenLoseClientResult,
+    });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(pushCalls, 1);
+    if (result.ok) assert.equal(remoteRef(remote, REPORT_BRANCH), result.commit);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('classifies timed out and over-limit Git operations without attempting publication', async () => {
+  const { remote, root, cleanup } = await bareRemote();
+  try {
+    const timeoutRunner: GitRunner = () => ({ status: 1, stdout: '', stderr: '', timedOut: true, terminationConfirmed: true });
+    const timedOut = await publish(remote, path.join(root, 'scratch-timeout'), 'JH-TIMEOUT', '2026-12-04T07:07:00Z', { gitRunner: timeoutRunner });
+    assert.equal(timedOut.ok, false);
+    if (!timedOut.ok) assert.equal(timedOut.code, 'GIT_TIMEOUT');
+    assert.equal(remoteRef(remote, REPORT_BRANCH), null);
+
+    const overflowRunner: GitRunner = () => ({ status: 1, stdout: '', stderr: '', outputOverflow: true, terminationConfirmed: true });
+    const overflow = await publish(remote, path.join(root, 'scratch-overflow'), 'JH-OVERFLOW', '2026-12-04T07:08:00Z', { gitRunner: overflowRunner });
+    assert.equal(overflow.ok, false);
+    if (!overflow.ok) assert.equal(overflow.code, 'GIT_OUTPUT_LIMIT');
+    assert.equal(remoteRef(remote, REPORT_BRANCH), null);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('suppresses arbitrary helper diagnostics so unknown credential formats cannot leak', async () => {
+  const { remote, root, cleanup } = await bareRemote();
+  const syntheticCredential = 'synthetic-operator-secret-not-a-token-format';
+  try {
+    const failingRunner: GitRunner = () => ({ status: 7, stdout: '', stderr: `credential helper failed with ${syntheticCredential}` });
+    const result = await publish(remote, path.join(root, 'scratch-secret-output'), 'JH-SECRET-OUTPUT', '2026-12-04T07:09:00Z', {
+      gitRunner: failingRunner,
+    });
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(result.code, 'GIT_FAILED');
+      assert.equal(result.message.includes(syntheticCredential), false);
+      assert.match(result.message, /raw output was suppressed/);
+    }
+    assert.equal(remoteRef(remote, REPORT_BRANCH), null);
   } finally {
     await cleanup();
   }
@@ -468,52 +637,25 @@ test('validates numeric GitHub repository identity and effective fetch/push dest
     return new Response(JSON.stringify({ id: PUBLISHER_REPOSITORY_ID, full_name: PUBLISHER_REPOSITORY }), { status: 200 });
   };
   try {
-    const valid = await validateProductionDestination(repo, goodFetcher);
+    const valid = await validateProductionDestination(goodFetcher);
     assert.deepEqual(valid, { ok: true });
     assert.equal(calls, 1);
 
-    const inheritedConfig = {
-      count: process.env.GIT_CONFIG_COUNT,
-      key: process.env.GIT_CONFIG_KEY_0,
-      value: process.env.GIT_CONFIG_VALUE_0,
-    };
-    process.env.GIT_CONFIG_COUNT = '1';
-    process.env.GIT_CONFIG_KEY_0 = 'url.https://evil.example/.insteadOf';
-    process.env.GIT_CONFIG_VALUE_0 = 'https://github.com/';
-    try {
-      const ignoredEnvRewrite = await validateProductionDestination(repo, goodFetcher);
-      assert.deepEqual(ignoredEnvRewrite, { ok: true });
-    } finally {
-      if (inheritedConfig.count === undefined) delete process.env.GIT_CONFIG_COUNT;
-      else process.env.GIT_CONFIG_COUNT = inheritedConfig.count;
-      if (inheritedConfig.key === undefined) delete process.env.GIT_CONFIG_KEY_0;
-      else process.env.GIT_CONFIG_KEY_0 = inheritedConfig.key;
-      if (inheritedConfig.value === undefined) delete process.env.GIT_CONFIG_VALUE_0;
-      else process.env.GIT_CONFIG_VALUE_0 = inheritedConfig.value;
-    }
-
-    const wrongId = await validateProductionDestination(repo, async () => new Response(
+    const wrongId = await validateProductionDestination(async () => new Response(
       JSON.stringify({ id: 17, full_name: PUBLISHER_REPOSITORY }), { status: 200 },
     ));
     assert.equal(wrongId.ok, false);
     if (!wrongId.ok) assert.equal(wrongId.code, 'DESTINATION_MISMATCH');
 
-    const failedApi = await validateProductionDestination(repo, async () => new Response('unavailable', { status: 503 }));
+    const failedApi = await validateProductionDestination(async () => new Response('unavailable', { status: 503 }));
     assert.equal(failedApi.ok, false);
     if (!failedApi.ok) assert.equal(failedApi.code, 'DESTINATION_UNVERIFIED');
 
     gitOk(repo, ['config', '--add', 'remote.origin.pushurl', 'file:///tmp/untrusted-push.git']);
     calls = 0;
-    const pushUrlMismatch = await validateProductionDestination(repo, goodFetcher);
-    assert.equal(pushUrlMismatch.ok, false);
-    if (!pushUrlMismatch.ok) assert.equal(pushUrlMismatch.code, 'DESTINATION_UNSAFE');
-    assert.equal(calls, 0);
-
-    gitOk(repo, ['config', '--unset-all', 'remote.origin.pushurl']);
-    gitOk(repo, ['config', 'url.https://evil.example/.insteadOf', 'https://github.com/']);
-    const rewriteMismatch = await validateProductionDestination(repo, goodFetcher);
-    assert.equal(rewriteMismatch.ok, false);
-    if (!rewriteMismatch.ok) assert.equal(rewriteMismatch.code, 'DESTINATION_UNSAFE');
+    const fixedDestination = await validateProductionDestination(goodFetcher);
+    assert.deepEqual(fixedDestination, { ok: true });
+    assert.equal(calls, 1);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
