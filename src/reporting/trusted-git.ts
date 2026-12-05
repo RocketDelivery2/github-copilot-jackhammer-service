@@ -359,10 +359,15 @@ function terminateProcessTree(pid: number, config: Pick<TrustedGitConfig, 'taskk
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ESRCH';
   }
-  try {
-    process.kill(-pid, 0);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ESRCH';
+  const waitBuffer = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+  const deadline = Date.now() + TERMINATION_GRACE_MS;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(-pid, 0);
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ESRCH';
+    }
+    Atomics.wait(waitBuffer, 0, 0, 25);
   }
+  return false;
 }
