@@ -1,0 +1,154 @@
+{
+  "schema": 1,
+  "release": "0.9.1",
+  "files": [
+    {
+      "path": "bridge/adapters.mjs",
+      "hash": "8fff8e1c5a96b8e58a82950436fa118841b1741c952e3853f65757e44ff212b3"
+    },
+    {
+      "path": "bridge/budget.mjs",
+      "hash": "8a512b08257a07fb89bd58cb197386d876ceade1ad5a184ebd970c226834c4b9"
+    },
+    {
+      "path": "bridge/cli.mjs",
+      "hash": "33a31559f85c4de1eb5cfc7b0b007c33b5888c697f48b05d0c46fd4036d0d35c"
+    },
+    {
+      "path": "bridge/controller.mjs",
+      "hash": "ddd2c5f4ff816ee0534e91ad690c818f6e7d533a0eabac55bef469bccfa55dac"
+    },
+    {
+      "path": "bridge/fixture-worker.mjs",
+      "hash": "cb242e5e33945073fbf9a3e9056b132ea59902267e38f0677b54bac5e32b798e"
+    },
+    {
+      "path": "bridge/http.mjs",
+      "hash": "82fd92763abc8279a7f73a5f9d662c5c7fbb794200702cb4853546baeeb33088"
+    },
+    {
+      "path": "bridge/process.mjs",
+      "hash": "7bf56a6d8eebbefc5b9beb0959ef41704f321fec1f28aa955acde6da412d36fc"
+    },
+    {
+      "path": "bridge/project-context.json",
+      "hash": "63ad8e67b3b3ef9c258e13a5133cd466e520b79b9f97cff2554ded9b8b10ce1e"
+    },
+    {
+      "path": "bridge/protocol.mjs",
+      "hash": "0ba095cc1432346ea298d4a213c2a680715ab9c385d0563fae5b4a5541ad3de2"
+    },
+    {
+      "path": "deployment/Common.ps1",
+      "hash": "435c058a5c87fc7ae4c754334c2ab3fea7777ec7d5edb7ba8fb084c477a8db34"
+    },
+    {
+      "path": "deployment/Invoke-ControlledRole.ps1",
+      "hash": "156bcf397565083cdabae7ca316499890897ffe1a76d2c15a83977282a84cbd5"
+    },
+    {
+      "path": "deployment/LocalLogon.ps1",
+      "hash": "4ae9b18cafb70cf61ead1d0186eb914a6d5b29676bc0ce309f9688c425951611"
+    },
+    {
+      "path": "deployment/New-Deployment.ps1",
+      "hash": "868c03858480cc977ff6df5a908d39f017fcbde80a896bfa5ed896cb074936fb"
+    },
+    {
+      "path": "deployment/RECOVERY.md",
+      "hash": "4187f3c39ec8a03e47ffc08046c3815411b0ea126d3f2bdc30b831afacd162bf"
+    },
+    {
+      "path": "deployment/RoleProbe.ps1",
+      "hash": "5df9dfe7a2e9f74b43346d61ea0b68ff4ada20eebc67884c0a43dbcd6baeee4c"
+    },
+    {
+      "path": "deployment/RoleStage.ps1",
+      "hash": "4e26bedf84e61a234dbac6db718cb240b62583331523b4c51a31b898e9bae713"
+    },
+    {
+      "path": "deployment/Stage-Credential.ps1",
+      "hash": "fd105fdc213d5600f647b1017daee56d2d5359783c0dd2d292deaaacf19275de"
+    },
+    {
+      "path": "deployment/Test-Deployment.ps1",
+      "hash": "72ca470cfe3258b70561f7cb628c29f462a360272e0dec9f8aeaa0a88a9e29e5"
+    },
+    {
+      "path": "deployment/preflight.mjs",
+      "hash": "4cb822247af2aa538089d5d08c7a039285035d7e396970379f32cb297c7f34e7"
+    },
+    {
+      "path": "native/IdentityVault.cs",
+      "hash": "d35bb29f0130dca529d986cd70bbfc72a2c3c5b1a35bf1a3c3552dd299abc634"
+    },
+    {
+      "path": "native/JobRunner.cs",
+      "hash": "36d05a71b916dcec1b940774c2f5bad37b5ec160408a94b93c47f797d03eb3eb"
+    },
+    {
+      "path": "production/PILOT-DRAFT.md",
+      "hash": "6c38da0acc3bc82fc4559c8cffcce5c2d46d4d2d151eba795777f0850678c528"
+    },
+    {
+      "path": "production/cli.mjs",
+      "hash": "19440404efe7b59885142f2a439e626b42f396221114d3d9dab08d7882692517"
+    },
+    {
+      "path": "production/exchange.mjs",
+      "hash": "5529658241820df0161fcf2ef2aadaf2c45091a403527f54388527665a0f6105"
+    },
+    {
+      "path": "production/fixture-worker.mjs",
+      "hash": "cc24b914707a2947c50f00f589396d90ddd8ad3c4c91a18ae258374cdd2016a8"
+    },
+    {
+      "path": "production/fixture.mjs",
+      "hash": "dbe031876958b023c62a866d8b97e94a49160682c69157babd40bf5f8daab308"
+    },
+    {
+      "path": "production/gate.mjs",
+      "hash": "fd8e970aa3d326c366c52af43facce24b8a4168a9cd6fb19c95fc059c4652fdf"
+    },
+    {
+      "path": "production/mailbox.mjs",
+      "hash": "03eae893cdc531674686765a9c61c36de6b2d349fcab82a97ce930ee9dbbcba3"
+    },
+    {
+      "path": "production/pilot-bindings.example.json",
+      "hash": "64e242aaf3ca629390bf411c000ac9aea32cbbf55755517e71d35c4125177955"
+    },
+    {
+      "path": "production/pilot-config.example.json",
+      "hash": "4748e50d0061f5e74ddc5896f1c300ff03e47e9db954bd07d1486ab49a7b1df2"
+    },
+    {
+      "path": "production/production.mjs",
+      "hash": "c172708e59cca831caa74f81af06d1466acf93200a7444a616cd5c50d6289de3"
+    },
+    {
+      "path": "production/providers.mjs",
+      "hash": "31dd90b89eaf866ecbc9207c2d92638e441c9a96d9d315eac030fb17fb66789e"
+    },
+    {
+      "path": "src/cli.mjs",
+      "hash": "59d3d4fce626c3a0369f5b771d9f0b35a472e0b8daa185bd64231ac142b61907"
+    },
+    {
+      "path": "src/controller.mjs",
+      "hash": "d50bafd87457e3b0ab18abbc6ca3cabe52be5a49339bbb16c467a98280473f75"
+    },
+    {
+      "path": "src/ledger.mjs",
+      "hash": "297ab1b163fb73ca3808cbf2737f95d61dfb37fb0f85c6e7a28a7a8e009673c3"
+    },
+    {
+      "path": "src/mock-agents.mjs",
+      "hash": "386ca58804c873ea42e8c8be18840486367d26927ca862819c27a381537ddb3d"
+    },
+    {
+      "path": "src/policy.mjs",
+      "hash": "cb30184a4c68970b6229d8df473c5fc90ba734f30710dfccbc921c3b4864a3f8"
+    }
+  ]
+}

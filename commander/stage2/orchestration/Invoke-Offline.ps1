@@ -1,0 +1,161 @@
+# Invoke only from administrator-owned verified staging. No live actions exist.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory=$true)][ValidateSet('Install','Fixture','Inspect','Watch','Stop','Dashboard','Draft','Verify')][string]$Action,
+    [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$ReleaseManifestHash,
+    [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$ReleaseHash,
+    [Parameter(Mandatory=$true)][string]$BaselineRoot,
+    [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$BaselineManifestHash,
+    [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$QualificationHash,
+    [ValidatePattern('^[a-f0-9]{32}$')][string]$RunDirectoryId
+)
+$ErrorActionPreference='Stop'; Set-StrictMode -Version Latest
+$release=[IO.Path]::GetDirectoryName($PSScriptRoot); $stage=[IO.Path]::GetDirectoryName($release)
+. (Join-Path $release 'deployment\Common.ps1')
+Assert-Administrator; Assert-DeploymentExecutionPolicy; Assert-Ancestors
+if ([IO.Path]::GetFileName($release) -cne 'Jackhammer-Commander-Stage2-v0.8.0' -or [IO.Path]::GetDirectoryName($stage) -ne (Get-ProgramDataRoot) -or [IO.Path]::GetFileName($stage) -cnotmatch '^JackhammerCommanderStage2-Orchestration-[a-f0-9]{32}$') { throw 'Expected protected v0.8.0 staging tree.' }
+Assert-PolicyAcl $stage $true
+Assert-Pin (Join-Path $stage 'release.zip') $ReleaseHash
+$inventoryFile=Join-Path $release 'release-manifest.json'; Assert-Pin $inventoryFile $ReleaseManifestHash
+$inv=Read-BoundedJson $inventoryFile
+if ($inv.schema -ne 1 -or $inv.release -cne '0.8.0' -or @($inv.files).Count -lt 100 -or @($inv.files).Count -gt 300) { throw 'Release inventory invalid.' }
+$allowedOwners=@($script:AdminSid,$script:SystemSid,(Get-CurrentSid))
+function Assert-StageAccess([string]$File) {
+    Assert-LocalPath $File
+    $acl=Get-Acl -LiteralPath $File
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $allowedOwners) { throw "Untrusted staged owner: $File" }
+    foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin @($script:AdminSid,$script:SystemSid)) { throw "Unexpected staged access: $File" }
+    }
+}
+Assert-StageAccess $release; Assert-StageAccess $inventoryFile
+$seen=@{}
+foreach ($entry in $inv.files) {
+    if ($entry.path -cnotmatch '^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$' -or $seen.ContainsKey($entry.path)) { throw 'Unsafe release inventory path.' }
+    foreach ($part in $entry.path.Split('/')) { if ($part.EndsWith('.') -or $part -match '^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)') { throw 'Unsafe release path component.' } }
+    $seen[$entry.path]=$true; $file=Join-Path $release ($entry.path.Replace('/','\'))
+    Assert-StageAccess $file; Assert-Pin $file $entry.hash
+    if ((Get-Item -LiteralPath $file).Length -ne $entry.size) { throw 'Release file length drift.' }
+}
+foreach ($item in @(Get-ChildItem -LiteralPath $release -Recurse -Force)) {
+    Assert-StageAccess $item.FullName
+    if (-not $item.PSIsContainer -and $item.FullName -ne $inventoryFile -and -not $seen.ContainsKey($item.FullName.Substring($release.Length+1).Replace('\','/'))) { throw 'Unexpected release file.' }
+}
+Write-Host 'V080_RELEASE_INVENTORY_PASS'
+$runtime=Join-Path $stage 'runtime'; $work=Join-Path $stage 'runs'; $tempDir=Join-Path $stage 'temp'; $drafts=Join-Path $stage 'drafts'; $reports=Join-Path $stage 'reports'; $receiptFile=Join-Path $stage 'offline-install.json'; $completeFile=Join-Path $stage 'offline-complete.json'
+$node=Join-Path $runtime 'node.exe'; $job=Join-Path $runtime 'JobRunner.exe'; $cli=Join-Path $release 'orchestration\cli.mjs'
+function Assert-Baseline {
+    Import-Module Microsoft.PowerShell.LocalAccounts -ErrorAction Stop
+    $layout=Assert-Manifest $BaselineRoot $BaselineManifestHash
+    if ($layout.logonMode -cne 'generated') { throw 'Generated-password baseline required.' }
+    Assert-Accounts $layout; Assert-DeploymentAcl $BaselineRoot $layout
+    $qFile=Join-Path $BaselineRoot 'qualification.json'; Assert-Pin $qFile $QualificationHash
+    Assert-PolicyAcl $qFile $false @() (Get-RoleSids $layout)
+    $qualification=Read-BoundedJson $qFile
+    if ($qualification.status -cne 'CROSS_ACCOUNT_FIXTURE_PASS' -or $qualification.manifestHash -cne $BaselineManifestHash -or $qualification.deploymentId -cne $layout.id -or $qualification.runId -cnotmatch '^[a-f0-9]{32}$') { throw 'Qualification binding mismatch.' }
+    foreach ($role in $script:Roles) {
+        if ($qualification.tests.$role -isnot [bool] -or -not $qualification.tests.$role -or $qualification.identities.$role -cne $layout.identities.$role) { throw 'Role qualification mismatch.' }
+        $file=Join-Path $BaselineRoot ('admin-evidence\'+$qualification.runId+'-'+$role+'-report.json')
+        Assert-PolicyAcl $file $false; Assert-Pin $file $qualification.reportHashes.$role
+    }
+    $m=Read-BoundedJson (Join-Path $BaselineRoot 'manifest.json'); $pins=@{}
+    foreach ($name in @('node.exe','JobRunner.exe')) {
+        $entry=@($m.files | Where-Object { $_.path -ceq ('trusted/runtime/'+$name) })
+        if ($entry.Count -ne 1) { throw "Missing runtime pin: $name" }
+        $pins[$name]=$entry[0].hash
+    }
+    return $pins
+}
+# Fixed child executable and arguments. Outer JobRunner is reused, not modified.
+function Invoke-OfflineNode([string[]]$Arguments,[int]$TimeoutMs=120000,[switch]$Tests) {
+    Assert-PolicyAcl $node $false; Assert-PolicyAcl $job $false
+    Assert-Pin $node $runtimePins['node.exe']; Assert-Pin $job $runtimePins['JobRunner.exe']
+    foreach ($arg in $Arguments) { if ($arg.Contains('"') -or $arg.Contains([string][char]0) -or $arg.EndsWith('\')) { throw 'Unsafe process argument.' } }
+    $si=New-Object Diagnostics.ProcessStartInfo; $si.FileName=$job
+    $si.Arguments=(@([string]$TimeoutMs,$node)+$Arguments | ForEach-Object { '"'+$_+'"' }) -join ' '
+    $si.WorkingDirectory=$stage; $si.UseShellExecute=$false; $si.CreateNoWindow=$true
+    $si.RedirectStandardInput=$true; $si.RedirectStandardOutput=$true; $si.RedirectStandardError=$true
+    $si.EnvironmentVariables.Clear()
+    $si.EnvironmentVariables['SystemRoot']=[Environment]::GetFolderPath('Windows'); $si.EnvironmentVariables['WINDIR']=$si.EnvironmentVariables['SystemRoot']
+    $si.EnvironmentVariables['PATH']=[Environment]::SystemDirectory; $si.EnvironmentVariables['TEMP']=$tempDir; $si.EnvironmentVariables['TMP']=$tempDir
+    foreach ($name in @('HOME','USERPROFILE','APPDATA','LOCALAPPDATA','CODEX_HOME','COPILOT_HOME')) { $si.EnvironmentVariables[$name]=$tempDir }
+    if ($Tests) { $si.EnvironmentVariables['JH_TEST_JOB_HELPER']=$job }
+    $proc=New-Object Diagnostics.Process; $proc.StartInfo=$si; $watch=[Diagnostics.Stopwatch]::StartNew(); $count=0
+    $log=New-Object Text.StringBuilder; $logPath=Join-Path $reports ('process-'+[Guid]::NewGuid().ToString('N')+'.txt')
+    try {
+        if (-not $proc.Start()) { throw 'Offline process launch failed.' }
+        $proc.StandardInput.Close(); $stderr=$proc.StandardError.ReadToEndAsync(); $lineTask=$proc.StandardOutput.ReadLineAsync()
+        while ($true) {
+            if ($watch.ElapsedMilliseconds -gt ($TimeoutMs+5000)) { try { $proc.Kill() } catch {}; throw 'Supervisor deadline exceeded; termination uncertain, no replay.' }
+            if (-not $lineTask.Wait(100)) { continue }
+            $line=$lineTask.Result; if ($null -eq $line) { break }
+            $count+=$line.Length+2
+            if ($count -gt 1048576) { try { $proc.Kill() } catch {}; throw 'Offline output exceeds bound; preserve evidence.' }
+            [void]$log.AppendLine($line); Write-Host $line; $lineTask=$proc.StandardOutput.ReadLineAsync()
+        }
+        if (-not $proc.WaitForExit(5000) -or -not $stderr.Wait(5000)) { try { $proc.Kill() } catch {}; throw 'Supervisor termination uncertain, no replay.' }
+        if ($stderr.Result.Length -gt 65536) { throw 'Offline stderr exceeds bound.' }
+        [void]$log.AppendLine($stderr.Result); [void]$log.AppendLine('EXIT_CODE='+$proc.ExitCode)
+        if ($stderr.Result.Length -gt 0) { Write-Host $stderr.Result }
+        if ($proc.ExitCode -ne 0) { throw "Offline command failed (exit $($proc.ExitCode)); preserve $logPath and run evidence. No replay." }
+    } catch { [void]$log.AppendLine('BLOCKED: '+$_.Exception.Message); throw }
+    finally { $proc.Dispose(); Write-NewBytes $logPath ([Text.Encoding]::UTF8.GetBytes($log.ToString())); Write-Host "PROCESS_LOG=$logPath" }
+}
+function New-OfflineRun {
+    $runDir=Join-Path $work ([Guid]::NewGuid().ToString('N'))
+    Write-Host "RUN_DIRECTORY=$runDir"
+    Invoke-OfflineNode @($cli,'--fixture',$runDir,$job,$runtimePins['JobRunner.exe']) 620000
+    Invoke-OfflineNode @($cli,'--inspect',$runDir)
+    $dashboardFile=Join-Path $reports ([IO.Path]::GetFileName($runDir)+'.html')
+    Invoke-OfflineNode @($cli,'--dashboard',$runDir,$dashboardFile)
+    Write-Host "DASHBOARD=$dashboardFile"
+    Write-Host "RUN_DIRECTORY_ID=$([IO.Path]::GetFileName($runDir))"
+}
+function New-OfflineDraft {
+    $draftFile=Join-Path $drafts ([Guid]::NewGuid().ToString('N')+'.json')
+    Invoke-OfflineNode @($cli,'--draft',$BaselineRoot,$BaselineManifestHash,$QualificationHash,$ReleaseHash,$draftFile)
+    Write-Host "DRAFT_FILE=$draftFile"
+}
+if ($Action -eq 'Install') {
+    if (Test-Path -LiteralPath $receiptFile) { throw 'Existing install receipt; refuse replay.' }
+    $runtimePins=Assert-Baseline
+    $payload="INSTALL JH080 $([IO.Path]::GetFileName($stage)) $ReleaseHash $ReleaseManifestHash $BaselineManifestHash $QualificationHash"
+    $approvalDigest=Get-ApprovalDigest $payload
+    Write-Host "Approval payload: $payload"; Confirm-Exact "INSTALL JH080 $($approvalDigest.Substring(0,24))"
+    foreach ($dir in @($runtime,$work,$tempDir,$drafts,$reports)) { New-PolicyDirectory $dir }
+    foreach ($name in @('node.exe','JobRunner.exe')) {
+        $dest=Join-Path $runtime $name; [IO.File]::Copy((Join-Path $BaselineRoot ('trusted\runtime\'+$name)),$dest,$false); Set-PolicyAcl $dest $false; Assert-Pin $dest $runtimePins[$name]
+    }
+    Write-NewJson $receiptFile ([ordered]@{schema=1;status='OFFLINE_INSTALL_APPROVED';releaseHash=$ReleaseHash;releaseManifestHash=$ReleaseManifestHash;baselineRoot=$BaselineRoot;baselineManifestHash=$BaselineManifestHash;qualificationHash=$QualificationHash;runtimePins=$runtimePins;approvalDigest=$approvalDigest;liveExecution='SEALED'})
+    Set-PolicyAcl $receiptFile $false
+    Invoke-OfflineNode @($cli,'--verify-deployment',$BaselineRoot,$BaselineManifestHash,$QualificationHash)
+    Write-Host 'V075_BASELINE_RECHECK_PASS'
+    Invoke-OfflineNode @('--test',(Join-Path $release 'test\orchestration.test.mjs')) 180000 -Tests
+    Write-Host 'V080_WINDOWS_ORCHESTRATION_TESTS_PASS'
+    New-OfflineRun
+    New-OfflineDraft
+    Write-NewJson $completeFile ([ordered]@{schema=1;status='OFFLINE_INSTALL_COMPLETE';receiptHash=(Get-Sha $receiptFile);liveExecution='SEALED'})
+    Set-PolicyAcl $completeFile $false
+    Write-Host 'V080_OFFLINE_INSTALL_COMPLETE. No credentials, accounts, Stage 1 or repository changes. No live activation.'
+} else {
+    Assert-PolicyAcl $receiptFile $false; $receipt=Read-BoundedJson $receiptFile
+    if ($receipt.status -cne 'OFFLINE_INSTALL_APPROVED' -or $receipt.releaseHash -cne $ReleaseHash -or $receipt.releaseManifestHash -cne $ReleaseManifestHash -or $receipt.baselineRoot -cne $BaselineRoot -or $receipt.baselineManifestHash -cne $BaselineManifestHash -or $receipt.qualificationHash -cne $QualificationHash -or $receipt.liveExecution -cne 'SEALED') { throw 'Install receipt binding mismatch.' }
+    $runtimePins=@{'node.exe'=$receipt.runtimePins.'node.exe';'JobRunner.exe'=$receipt.runtimePins.'JobRunner.exe'}
+    foreach ($dir in @($runtime,$work,$tempDir,$drafts,$reports)) { Assert-PolicyAcl $dir $true }
+    if ($Action -in @('Draft','Verify','Fixture')) {
+        if ($Action -ne 'Verify') { Assert-PolicyAcl $completeFile $false; $complete=Read-BoundedJson $completeFile; if ($complete.status -cne 'OFFLINE_INSTALL_COMPLETE' -or $complete.receiptHash -cne (Get-Sha $receiptFile)) { throw 'Installation incomplete. No new runs or drafts.' } }
+        $current=Assert-Baseline
+        foreach ($name in $runtimePins.Keys) { if ($runtimePins[$name] -cne $current[$name]) { throw 'Runtime receipt drift.' } }
+        Invoke-OfflineNode @($cli,'--verify-deployment',$BaselineRoot,$BaselineManifestHash,$QualificationHash)
+        if ($Action -eq 'Draft') { New-OfflineDraft }; if ($Action -eq 'Fixture') { New-OfflineRun }
+    } else {
+        if (-not $RunDirectoryId) { throw 'RunDirectoryId required.' }
+        $runDir=Join-Path $work $RunDirectoryId; Assert-LocalPath $runDir
+        switch ($Action) {
+            'Inspect' { Invoke-OfflineNode @($cli,'--inspect',$runDir) }
+            'Watch' { Invoke-OfflineNode @($cli,'--watch',$runDir) 620000 }
+            'Stop' { Invoke-OfflineNode @($cli,'--stop',$runDir) }
+            'Dashboard' { $file=Join-Path $reports ($RunDirectoryId+'-'+[Guid]::NewGuid().ToString('N')+'.html'); Invoke-OfflineNode @($cli,'--dashboard',$runDir,$file); Write-Host "DASHBOARD=$file" }
+        }
+    }
+}

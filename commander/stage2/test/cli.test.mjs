@@ -1,0 +1,12 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync,rmSync,readFileSync,existsSync} from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import {fileURLToPath} from 'node:url';
+const cli=fileURLToPath(new URL('../src/cli.mjs',import.meta.url));
+const invoke=(...args)=>spawnSync(process.execPath,[cli,...args],{encoding:'utf8',timeout:5000,maxBuffer:1024*1024});
+test('CLI runs full mock loop, writes audit, verifies ledger and refuses reuse',()=>{const root=mkdtempSync(path.join(os.tmpdir(),'jh-cli-test-'));try{const dir=path.join(root,'success');const res=invoke('--scenario','converge','--output',dir);assert.equal(res.status,0,res.stderr);const summary=JSON.parse(readFileSync(path.join(dir,'summary.json'),'utf8'));assert.equal(summary.status,'MOCK_PASS');assert.equal(summary.iterations,3);const verified=invoke('--verify',dir);assert.equal(verified.status,0,verified.stderr);assert.deepEqual(JSON.parse(verified.stdout).terminal,summary);assert.equal(invoke('--output',dir).status,1);}finally{rmSync(root,{recursive:true,force:true});}});
+test('CLI blocked exit code and zero external actions',()=>{const root=mkdtempSync(path.join(os.tmpdir(),'jh-cli-test-'));try{const dir=path.join(root,'blocked');const res=invoke('--scenario','never-pass','--output',dir);assert.equal(res.status,2,res.stderr);const summary=JSON.parse(res.stdout);assert.equal(summary.reason,'ITERATION_LIMIT');assert.equal(summary.iterations,5);assert.equal(summary.actualApiCalls,0);assert.equal(summary.externalActionsPerformed,0);assert.equal(invoke('--verify',dir).status,0);}finally{rmSync(root,{recursive:true,force:true});}});
+test('CLI rejects live mode and unknown flags without creating output',()=>{const root=mkdtempSync(path.join(os.tmpdir(),'jh-cli-test-'));try{const dir=path.join(root,'denied');assert.equal(invoke('--output',dir,'--live').status,1);assert.equal(invoke('--output',dir,'--scenario','live').status,1);assert.equal(existsSync(dir),false);}finally{rmSync(root,{recursive:true,force:true});}});

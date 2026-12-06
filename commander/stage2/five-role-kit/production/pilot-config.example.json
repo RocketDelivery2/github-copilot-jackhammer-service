@@ -1,0 +1,9 @@
+{
+  "limits": {"maxIterations": 2, "maxDurationMs": 600000, "proposedBudgetCents": 100},
+  "identities": {"operator": "REPLACE_ME", "commander": "REPLACE_ME", "copilot": "REPLACE_ME"},
+  "commanderModel": "REPLACE_ME",
+  "copilotModel": "REPLACE_ME",
+  "openaiTariff": {"inputMicroPerMillion": 0, "outputMicroPerMillion": 0, "source": "REPLACE_ME"},
+  "openaiReserveMicro": 100000,
+  "copilotCredits": 10
+}

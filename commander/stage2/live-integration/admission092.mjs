@@ -1,0 +1,6 @@
+import {exactKeys} from '../src/policy.mjs';
+const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+export const priorZip='e7c337d33740f1527ba8096ef1571ea7ae73076976dcf6934b7ac6816e0e9688';
+export const priorManifest='12d3f653d5efccedbeaf69c5be605e6f5eb4a41b03f3cd4351759d8981299cd4';
+export function validatePrior(r,c,h){if(!hex(h)||r?.schema!==1||r.status!=='OFFLINE_INSTALL_APPROVED'||r.releaseHash!==priorZip||r.releaseManifestHash!==priorManifest||r.liveExecution!=='SEALED'||c?.schema!==1||c.status!=='OFFLINE_INSTALL_COMPLETE'||c.receiptHash!==h||c.liveExecution!=='SEALED'||!hex(c.fiveRole?.ManifestHash)||!hex(c.fiveRole?.QualificationHash)||typeof c.fiveRole?.Root!=='string')throw Error('PRIOR_INSTALL_INVALID');return c.fiveRole;}
+export function validateStaging(r,role,e,claimHash,ciphertextHash){if(!exactKeys(r,['schema','role','sid','manifestHash','qualificationHash','claimHash','ciphertextHash','mode','status'])||r.schema!==1||!['commander','copilot','codex','reviewer'].includes(role)||r.role!==role||r.sid!==e.identities[role]||r.manifestHash!==e.manifestHash||r.qualificationHash!==e.qualificationHash||r.mode!=='fixture'||r.status!=='SYNTHETIC_STAGING_PASS'||!hex(claimHash)||!hex(ciphertextHash)||r.claimHash!==claimHash||r.ciphertextHash!==ciphertextHash)throw Error('STAGING_INVALID');return true;}

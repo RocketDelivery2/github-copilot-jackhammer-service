@@ -1,0 +1,2 @@
+# Public source snapshot v0.9.9
+Not installable. Original ZIP SHA256 0049a16db69749df59d561388ea9ed5438237af7b93d6c103bda5bc6b8cd8af3. Excluded evidence/, original release-manifest.json, README-v0.8.0.md and README-v0.9.0.md. Legacy Invoke-Deployment091.ps1 and Invoke-Integration.ps1 fail at private deployment binding. planning.mjs uses non-hash fixture markers. Live gate unchanged. Windows qualification pending.

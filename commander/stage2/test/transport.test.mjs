@@ -1,0 +1,10 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {activationGate,simulatedRequest,parseCodexEvents,codexLive,reviewerLive} from '../integration/transport.mjs';import {assignment} from '../integration/adapters.mjs';import {REQUIREMENTS} from '../src/policy.mjs';import {superviseFixture} from '../integration/supervisor.mjs';
+const a=assignment({head:'a'.repeat(40),iteration:1,requirements:[REQUIREMENTS[0]]});const report={head:a.head,iteration:1,findings:[],changedFiles:[]};const envelope=JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(report)}]}]});
+test('live gates remain locked',()=>{for(const f of [activationGate,codexLive,reviewerLive])assert.throws(()=>f(),/LIVE_EXECUTION_DISABLED/);});
+test('simulated transport validates report',async()=>assert.deepEqual(await simulatedRequest(a,'fixture',async()=>envelope),report));
+test('simulated transport rejects oversized response',async()=>assert.rejects(simulatedRequest(a,'fixture',async()=> 'x'.repeat(65537)),/RESPONSE_LIMIT/));
+test('simulated transport rejects incomplete response',async()=>assert.rejects(simulatedRequest(a,'fixture',async()=> '{}'),/RESPONSE_INVALID/));
+const events=[{type:'thread.started'},{type:'turn.started'},{type:'item.completed',item:{type:'agent_message',text:JSON.stringify(report)}},{type:'turn.completed',usage:{input_tokens:1,output_tokens:2}}];const encode=e=>e.map(x=>JSON.stringify(x)).join('\n');
+test('bounded synthetic Codex event sequence',()=>assert.deepEqual(parseCodexEvents(encode(events),a).report,report));
+test('unknown Codex event fails closed',()=>assert.throws(()=>parseCodexEvents(encode([...events.slice(0,2),{type:'unknown'},...events.slice(2)]),a),/UNQUALIFIED_EVENT/));
+test('local timeout is not termination proof',()=>assert.equal(superviseFixture(['-e','setInterval(()=>{},1000)'],{cwd:process.cwd(),env:{},timeout:100}).status,'TERMINATION_UNKNOWN'));

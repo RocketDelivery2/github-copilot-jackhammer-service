@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "identityHelper": {"file": "REPLACE_WITH_CANONICAL_ABSOLUTE_PATH", "hash": "REPLACE_WITH_SHA256"},
+  "jobHelper": {"file": "REPLACE_WITH_CANONICAL_ABSOLUTE_PATH", "hash": "REPLACE_WITH_SHA256"},
+  "copilotExecutable": {"file": "REPLACE_WITH_CANONICAL_ABSOLUTE_PATH", "hash": "REPLACE_WITH_SHA256"},
+  "roles": {
+    "commander": {"mailbox": "REPLACE_ME", "home": "REPLACE_ME", "vault": "REPLACE_ME"},
+    "copilot": {"mailbox": "REPLACE_ME", "home": "REPLACE_ME", "vault": "REPLACE_ME"}
+  }
+}

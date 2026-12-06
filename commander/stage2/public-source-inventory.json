@@ -1,0 +1,762 @@
+[
+  {
+    "path": "PUBLICATION.md",
+    "sha256": "0aa93ccab21b4df956577e415e954316d9fae75eb9b498b6067406a94db439df"
+  },
+  {
+    "path": "README-v0.2.0.md",
+    "sha256": "b77643b4a61ec0fbc00d1bc06d67f09e5d014a7b01bb11b7d7c42ff0bd3fa69b"
+  },
+  {
+    "path": "README-v0.3.0.md",
+    "sha256": "2b5275dbe1d830542c2f18db49425ca0e1ac8c43fafa7db305610bdcd38220bd"
+  },
+  {
+    "path": "README-v0.4.0.md",
+    "sha256": "8a596836615be779c35850c3f7140aa8b26c974bb026ae20b72bb1d37e654e42"
+  },
+  {
+    "path": "README-v0.5.0.md",
+    "sha256": "b3d9c6293ed000fa545548f7e7870f2aa387322d9b9ea70eb79718df31131ec6"
+  },
+  {
+    "path": "README-v0.6.0.md",
+    "sha256": "c1eac869a17dc6be744410024a5d47fab508d5a968008b941a7e7cfb5a74990a"
+  },
+  {
+    "path": "README-v0.7.0.md",
+    "sha256": "b1ed8263d90388fbb768c828c68af5b35a634e71159337e354935886671c1d4d"
+  },
+  {
+    "path": "README-v0.7.1.md",
+    "sha256": "92a82bcff3ddfbc14d0e0912a4fb3a237ceed93e2a80406c37c38e246725a191"
+  },
+  {
+    "path": "README-v0.7.2.md",
+    "sha256": "b90444a2da980d3e8e17febcc338d76dc402318d28d7849513cc46d05e23570d"
+  },
+  {
+    "path": "README-v0.7.3.md",
+    "sha256": "ebf355d5b29901965df56553824b80fbd4c925e01051a7c9626d3db057b2c346"
+  },
+  {
+    "path": "README-v0.7.4.md",
+    "sha256": "00a2aeb1b5946421602f7c1d6306c42b8bcc94afc73c29762795575d3407717c"
+  },
+  {
+    "path": "README-v0.7.5.md",
+    "sha256": "ccdeb36e008d48d23a9640f1b892fb39796b6ee35eef2c6e844eeb0e10c9ca64"
+  },
+  {
+    "path": "README-v0.9.1.md",
+    "sha256": "5c206d6e2637b081c9a333ba2d38fb2f9e7ca57aa69504cb93809f98cd954ad5"
+  },
+  {
+    "path": "README-v0.9.2.md",
+    "sha256": "a20884956e67f6d42898a9ae231c80cf2dbdac59246cbef1ad388560d4d1a2bd"
+  },
+  {
+    "path": "README-v0.9.3.md",
+    "sha256": "5b4b3d38daa1cd0d6e17307f15e32fa79abc379f993e22dac9dfb9fbfa01db3f"
+  },
+  {
+    "path": "README-v0.9.4.md",
+    "sha256": "20bd06fef4719ce10253b990b512fc83b33580ff869afe5da21c20fe59f4e4ba"
+  },
+  {
+    "path": "README-v0.9.5.md",
+    "sha256": "d93438770301740f11ef151d82e173136662a246c623b74743f695ad564dfad0"
+  },
+  {
+    "path": "README-v0.9.6.md",
+    "sha256": "46dfcdc789327580a4ee97e2f7160c81ac0211faab70fd4f136cf14b9ccbbc82"
+  },
+  {
+    "path": "README-v0.9.7.md",
+    "sha256": "8afb667c3f40c625cbff024ac688cfb829debead02a708c9488bd82a18d36f57"
+  },
+  {
+    "path": "README-v0.9.8.md",
+    "sha256": "fd5ad403c35fa496d4bdc6fd82ea2d426109266cbb43b3e4462089aeb4829fc4"
+  },
+  {
+    "path": "README-v0.9.9.md",
+    "sha256": "67ed9e5f5880fbd55dc2bdfffd2743f25a3b49282fd8da247193fdbfbaa59d11"
+  },
+  {
+    "path": "README.md",
+    "sha256": "d61b43682f34ee304f29c7f5e11d40e7c2094487fce08722abf3c131068040ab"
+  },
+  {
+    "path": "Run-OfflinePilot.ps1",
+    "sha256": "bae58532b78919ed91280e2f884071ddb2b60396a4d6715aef3d66912b9e6895"
+  },
+  {
+    "path": "Test-IdentityVault.ps1",
+    "sha256": "1a4916f9b027ce5e09a4daa316be0db34d607b333581fc9627f9a9ef30b47b4a"
+  },
+  {
+    "path": "bridge/adapters.mjs",
+    "sha256": "8fff8e1c5a96b8e58a82950436fa118841b1741c952e3853f65757e44ff212b3"
+  },
+  {
+    "path": "bridge/budget.mjs",
+    "sha256": "8a512b08257a07fb89bd58cb197386d876ceade1ad5a184ebd970c226834c4b9"
+  },
+  {
+    "path": "bridge/cli.mjs",
+    "sha256": "33a31559f85c4de1eb5cfc7b0b007c33b5888c697f48b05d0c46fd4036d0d35c"
+  },
+  {
+    "path": "bridge/controller.mjs",
+    "sha256": "ddd2c5f4ff816ee0534e91ad690c818f6e7d533a0eabac55bef469bccfa55dac"
+  },
+  {
+    "path": "bridge/fixture-worker.mjs",
+    "sha256": "cb242e5e33945073fbf9a3e9056b132ea59902267e38f0677b54bac5e32b798e"
+  },
+  {
+    "path": "bridge/http.mjs",
+    "sha256": "82fd92763abc8279a7f73a5f9d662c5c7fbb794200702cb4853546baeeb33088"
+  },
+  {
+    "path": "bridge/process.mjs",
+    "sha256": "7bf56a6d8eebbefc5b9beb0959ef41704f321fec1f28aa955acde6da412d36fc"
+  },
+  {
+    "path": "bridge/project-context.json",
+    "sha256": "63ad8e67b3b3ef9c258e13a5133cd466e520b79b9f97cff2554ded9b8b10ce1e"
+  },
+  {
+    "path": "bridge/protocol.mjs",
+    "sha256": "0ba095cc1432346ea298d4a213c2a680715ab9c385d0563fae5b4a5541ad3de2"
+  },
+  {
+    "path": "deployment/Common.ps1",
+    "sha256": "e5302c2916d720424e3c04a69f7ef51e4c892b30d07916aa3ce206dce515064a"
+  },
+  {
+    "path": "deployment/DEPLOYMENT.md",
+    "sha256": "54a7714f2687e86abf6889d91a203e65b31ec4964b0e18a0751289fe38a7cd87"
+  },
+  {
+    "path": "deployment/Get-DeploymentState.ps1",
+    "sha256": "e4fb1ac15c71f49d98ab313e47e6e512bc682106402213827bd737e02093cbe3"
+  },
+  {
+    "path": "deployment/Get-RuntimePins.ps1",
+    "sha256": "e549322545bd6394ef562a7cc7e2d4c7f80a191b9ebd70f2d2ac21fa59e8904d"
+  },
+  {
+    "path": "deployment/Invoke-Broker.ps1",
+    "sha256": "e143a25a409cc7f2fb64d48d6de24aa5cc3fe9335b075e13792a34b51a44aa84"
+  },
+  {
+    "path": "deployment/Invoke-ControlledRole.ps1",
+    "sha256": "156bcf397565083cdabae7ca316499890897ffe1a76d2c15a83977282a84cbd5"
+  },
+  {
+    "path": "deployment/LocalLogon.ps1",
+    "sha256": "ee5e83fec6079e0c9a8bed9e69afa267d7ba506d02d045867f2ff67966f739e0"
+  },
+  {
+    "path": "deployment/New-Deployment.ps1",
+    "sha256": "83dd4bc03c8cc3138b6e0259e50cffca6fc09d4f64343368e200c8950fa1f7df"
+  },
+  {
+    "path": "deployment/Prepare-Pilot.ps1",
+    "sha256": "cda0c87c0c56e57014b67fd12442abd987332b1c0817b9e998d591c9e9b1b7b4"
+  },
+  {
+    "path": "deployment/RECOVERY.md",
+    "sha256": "02f6635d95077868801e5f0665f23790eb41f544d88e7c2645084dcc69b8f070"
+  },
+  {
+    "path": "deployment/Recover-Deployment.ps1",
+    "sha256": "224e8a21ce8662cc3cf06304de9e27d118796e83a6c7b11912a80ef12b3d825d"
+  },
+  {
+    "path": "deployment/RecoveryPolicy.ps1",
+    "sha256": "f057ec918a6cd1438e34607edc13d01379462fb1ad67f94d1cd056a6fa10939f"
+  },
+  {
+    "path": "deployment/RoleProbe.ps1",
+    "sha256": "b0de70ef36266c084266a1f856aa5662cb05fd920acf724ca220fc2cc0e7d993"
+  },
+  {
+    "path": "deployment/Stage-Credential.ps1",
+    "sha256": "bc6d7464cb1fb9e0c8e783a12d2a2676979451e5d31536ee896a134576f86db4"
+  },
+  {
+    "path": "deployment/Suspend-Deployment.ps1",
+    "sha256": "b1944ab65b1ff82e34046819b12901490947c76bb03e5306713653ca234d7a1e"
+  },
+  {
+    "path": "deployment/Test-Deployment.ps1",
+    "sha256": "26357f0803b4c5f82f2a8817750258b90435db510c8082da3cf56b627a34edcd"
+  },
+  {
+    "path": "deployment/pilot-models.example.json",
+    "sha256": "799e8c034734dcdf97ddc0c015563e6a4d84b276950479270be1c3ce7c77cdc3"
+  },
+  {
+    "path": "deployment/preflight.mjs",
+    "sha256": "ef71f51fd4b576482bb47d945e6211453b9350683f6ebf1b994b14a91219ff77"
+  },
+  {
+    "path": "deployment/source-manifest.json",
+    "sha256": "87c94e32bdccfd5ccd0a8e040860df37b0b22053a692b994071e2a962e073e54"
+  },
+  {
+    "path": "engine/cli.mjs",
+    "sha256": "de5666a7766d4c016e6b3cd60ad661040c5fde8bbfd494ac47859f1d67672e06"
+  },
+  {
+    "path": "engine/engine.mjs",
+    "sha256": "64434618edf3a19b10efcf8ef356a5f6570d560d4f89ee864955ab56d55e753a"
+  },
+  {
+    "path": "engine/worker.mjs",
+    "sha256": "03e3a59c4c0d7d243135b2eac7a1d3a60a6d53d8ce345916f80bd38085530d99"
+  },
+  {
+    "path": "five-role-kit/bridge/adapters.mjs",
+    "sha256": "8fff8e1c5a96b8e58a82950436fa118841b1741c952e3853f65757e44ff212b3"
+  },
+  {
+    "path": "five-role-kit/bridge/budget.mjs",
+    "sha256": "8a512b08257a07fb89bd58cb197386d876ceade1ad5a184ebd970c226834c4b9"
+  },
+  {
+    "path": "five-role-kit/bridge/cli.mjs",
+    "sha256": "33a31559f85c4de1eb5cfc7b0b007c33b5888c697f48b05d0c46fd4036d0d35c"
+  },
+  {
+    "path": "five-role-kit/bridge/controller.mjs",
+    "sha256": "ddd2c5f4ff816ee0534e91ad690c818f6e7d533a0eabac55bef469bccfa55dac"
+  },
+  {
+    "path": "five-role-kit/bridge/fixture-worker.mjs",
+    "sha256": "cb242e5e33945073fbf9a3e9056b132ea59902267e38f0677b54bac5e32b798e"
+  },
+  {
+    "path": "five-role-kit/bridge/http.mjs",
+    "sha256": "82fd92763abc8279a7f73a5f9d662c5c7fbb794200702cb4853546baeeb33088"
+  },
+  {
+    "path": "five-role-kit/bridge/process.mjs",
+    "sha256": "7bf56a6d8eebbefc5b9beb0959ef41704f321fec1f28aa955acde6da412d36fc"
+  },
+  {
+    "path": "five-role-kit/bridge/project-context.json",
+    "sha256": "63ad8e67b3b3ef9c258e13a5133cd466e520b79b9f97cff2554ded9b8b10ce1e"
+  },
+  {
+    "path": "five-role-kit/bridge/protocol.mjs",
+    "sha256": "0ba095cc1432346ea298d4a213c2a680715ab9c385d0563fae5b4a5541ad3de2"
+  },
+  {
+    "path": "five-role-kit/deployment/Common.ps1",
+    "sha256": "435c058a5c87fc7ae4c754334c2ab3fea7777ec7d5edb7ba8fb084c477a8db34"
+  },
+  {
+    "path": "five-role-kit/deployment/Invoke-ControlledRole.ps1",
+    "sha256": "156bcf397565083cdabae7ca316499890897ffe1a76d2c15a83977282a84cbd5"
+  },
+  {
+    "path": "five-role-kit/deployment/LocalLogon.ps1",
+    "sha256": "4ae9b18cafb70cf61ead1d0186eb914a6d5b29676bc0ce309f9688c425951611"
+  },
+  {
+    "path": "five-role-kit/deployment/New-Deployment.ps1",
+    "sha256": "868c03858480cc977ff6df5a908d39f017fcbde80a896bfa5ed896cb074936fb"
+  },
+  {
+    "path": "five-role-kit/deployment/RECOVERY.md",
+    "sha256": "4187f3c39ec8a03e47ffc08046c3815411b0ea126d3f2bdc30b831afacd162bf"
+  },
+  {
+    "path": "five-role-kit/deployment/RoleProbe.ps1",
+    "sha256": "5df9dfe7a2e9f74b43346d61ea0b68ff4ada20eebc67884c0a43dbcd6baeee4c"
+  },
+  {
+    "path": "five-role-kit/deployment/RoleStage.ps1",
+    "sha256": "4e26bedf84e61a234dbac6db718cb240b62583331523b4c51a31b898e9bae713"
+  },
+  {
+    "path": "five-role-kit/deployment/Stage-Credential.ps1",
+    "sha256": "fd105fdc213d5600f647b1017daee56d2d5359783c0dd2d292deaaacf19275de"
+  },
+  {
+    "path": "five-role-kit/deployment/Test-Deployment.ps1",
+    "sha256": "72ca470cfe3258b70561f7cb628c29f462a360272e0dec9f8aeaa0a88a9e29e5"
+  },
+  {
+    "path": "five-role-kit/deployment/preflight.mjs",
+    "sha256": "4cb822247af2aa538089d5d08c7a039285035d7e396970379f32cb297c7f34e7"
+  },
+  {
+    "path": "five-role-kit/deployment/source-manifest.json",
+    "sha256": "56b83e1a7b04b629f8a710f256ad43805fb3f3b0a29c5ca6088616fa78acbd0c"
+  },
+  {
+    "path": "five-role-kit/native/IdentityVault.cs",
+    "sha256": "d35bb29f0130dca529d986cd70bbfc72a2c3c5b1a35bf1a3c3552dd299abc634"
+  },
+  {
+    "path": "five-role-kit/native/JobRunner.cs",
+    "sha256": "36d05a71b916dcec1b940774c2f5bad37b5ec160408a94b93c47f797d03eb3eb"
+  },
+  {
+    "path": "five-role-kit/production/PILOT-DRAFT.md",
+    "sha256": "6c38da0acc3bc82fc4559c8cffcce5c2d46d4d2d151eba795777f0850678c528"
+  },
+  {
+    "path": "five-role-kit/production/cli.mjs",
+    "sha256": "19440404efe7b59885142f2a439e626b42f396221114d3d9dab08d7882692517"
+  },
+  {
+    "path": "five-role-kit/production/exchange.mjs",
+    "sha256": "5529658241820df0161fcf2ef2aadaf2c45091a403527f54388527665a0f6105"
+  },
+  {
+    "path": "five-role-kit/production/fixture-worker.mjs",
+    "sha256": "cc24b914707a2947c50f00f589396d90ddd8ad3c4c91a18ae258374cdd2016a8"
+  },
+  {
+    "path": "five-role-kit/production/fixture.mjs",
+    "sha256": "dbe031876958b023c62a866d8b97e94a49160682c69157babd40bf5f8daab308"
+  },
+  {
+    "path": "five-role-kit/production/gate.mjs",
+    "sha256": "fd8e970aa3d326c366c52af43facce24b8a4168a9cd6fb19c95fc059c4652fdf"
+  },
+  {
+    "path": "five-role-kit/production/mailbox.mjs",
+    "sha256": "03eae893cdc531674686765a9c61c36de6b2d349fcab82a97ce930ee9dbbcba3"
+  },
+  {
+    "path": "five-role-kit/production/pilot-bindings.example.json",
+    "sha256": "64e242aaf3ca629390bf411c000ac9aea32cbbf55755517e71d35c4125177955"
+  },
+  {
+    "path": "five-role-kit/production/pilot-config.example.json",
+    "sha256": "4748e50d0061f5e74ddc5896f1c300ff03e47e9db954bd07d1486ab49a7b1df2"
+  },
+  {
+    "path": "five-role-kit/production/production.mjs",
+    "sha256": "c172708e59cca831caa74f81af06d1466acf93200a7444a616cd5c50d6289de3"
+  },
+  {
+    "path": "five-role-kit/production/providers.mjs",
+    "sha256": "31dd90b89eaf866ecbc9207c2d92638e441c9a96d9d315eac030fb17fb66789e"
+  },
+  {
+    "path": "five-role-kit/src/cli.mjs",
+    "sha256": "59d3d4fce626c3a0369f5b771d9f0b35a472e0b8daa185bd64231ac142b61907"
+  },
+  {
+    "path": "five-role-kit/src/controller.mjs",
+    "sha256": "d50bafd87457e3b0ab18abbc6ca3cabe52be5a49339bbb16c467a98280473f75"
+  },
+  {
+    "path": "five-role-kit/src/ledger.mjs",
+    "sha256": "297ab1b163fb73ca3808cbf2737f95d61dfb37fb0f85c6e7a28a7a8e009673c3"
+  },
+  {
+    "path": "five-role-kit/src/mock-agents.mjs",
+    "sha256": "386ca58804c873ea42e8c8be18840486367d26927ca862819c27a381537ddb3d"
+  },
+  {
+    "path": "five-role-kit/src/policy.mjs",
+    "sha256": "cb30184a4c68970b6229d8df473c5fc90ba734f30710dfccbc921c3b4864a3f8"
+  },
+  {
+    "path": "integration/adapters.mjs",
+    "sha256": "fcb6788c545e67d5ca681abaacccffcc2d7667a93cf4688e80c9a1a12c02d0dc"
+  },
+  {
+    "path": "integration/supervisor.mjs",
+    "sha256": "533d80c3518c910b844f14183fa740f70fd1d3ec81fb5c533bac29b7f91ae9a5"
+  },
+  {
+    "path": "integration/transport.mjs",
+    "sha256": "fe617c22a961f127167f227fdfdc9dbb8432a682cdcbf8dfbbc8f38914c75532"
+  },
+  {
+    "path": "integration/workspace.mjs",
+    "sha256": "7041529a30da2909a0774c62577847d7bac6e1a7de8dfd9f2a744eb387a44e9d"
+  },
+  {
+    "path": "live-integration/Bootstrap097.ps1",
+    "sha256": "f6ae7da0b9bef338d328dd97c6dfedad7b07740c4dce73c23f68d1d922b59686"
+  },
+  {
+    "path": "live-integration/Bootstrap098.ps1",
+    "sha256": "e6845d2f2aa66e30c32bb3d31a7e8d79bcfed3de395fd1bcaedbc3d0a84520f9"
+  },
+  {
+    "path": "live-integration/Bootstrap099.ps1",
+    "sha256": "76c1338be6872a09795230290e54f1dd1fb36561d94e2c8ba0102c66a53f267d"
+  },
+  {
+    "path": "live-integration/Install092.ps1",
+    "sha256": "48bfc1a3576b09112d8af99ec159b308868ed26298c850edc026ceade2ce8165"
+  },
+  {
+    "path": "live-integration/Install095.ps1",
+    "sha256": "49680c9f2ee6dd092ec667c5c9a11c012f6790ea992615bcb2cced3d0d21423a"
+  },
+  {
+    "path": "live-integration/Install096.ps1",
+    "sha256": "7142a7c4115aafc95fa712f75aa9cd8b239fffd66347342ce3c584302c40d130"
+  },
+  {
+    "path": "live-integration/Install097.ps1",
+    "sha256": "99a4e5a0927994603187ce66f8b402d59ba1ea642f1142da168aac899d1ba7c7"
+  },
+  {
+    "path": "live-integration/Install098.ps1",
+    "sha256": "0affea817b6f82d5fa96c479bf42c3fa2bbb2359a30304d1597029ba7dee6b41"
+  },
+  {
+    "path": "live-integration/Install099.ps1",
+    "sha256": "5ca73e035cf7a2428ba22a716af18d0fcc1498523e82d110f5dce29aa5f19a33"
+  },
+  {
+    "path": "live-integration/Invoke-Deployment091.ps1",
+    "sha256": "8d24c0af729146cf1b7953dd5552e9a5c89b3c2cf334b28d9d0a1d49bf8a3235"
+  },
+  {
+    "path": "live-integration/Invoke-Integration.ps1",
+    "sha256": "3ab63f727841f6bd35344639f1a02f364aee7394e3cfc25b3fc8abe15db9c34e"
+  },
+  {
+    "path": "live-integration/JobNode097.ps1",
+    "sha256": "2fd25766f04067e25e87aa43686b220210814efc9d3ca4d3059c7229220581ab"
+  },
+  {
+    "path": "live-integration/Observe-Role099.ps1",
+    "sha256": "00c5533fe1863468330f8b736ac2410f626332f3a06ffd2745fcdc7ce117c91c"
+  },
+  {
+    "path": "live-integration/QUALIFICATION.md",
+    "sha256": "2e07a37744e6d81602819358c6f72f78056f259369d9d209c533bf46fe1d7849"
+  },
+  {
+    "path": "live-integration/Qualify-Runtime097.ps1",
+    "sha256": "1ad19b7c129ba51866b35411879ce75992c9169b191b28db2848abe4b8ea7e2a"
+  },
+  {
+    "path": "live-integration/Qualify-Runtime098.ps1",
+    "sha256": "2a840ca12a171e9146544124d5a82b70b963591e51317a84922cca1395514afe"
+  },
+  {
+    "path": "live-integration/Respond-Role099.ps1",
+    "sha256": "aae6bd08185f1e1fa1b18e69fb22fb24a6a8fce9d5d750cefec29bdd2a556d1a"
+  },
+  {
+    "path": "live-integration/RolePipe099.cs",
+    "sha256": "7006b1788530c72e7cd48f68115580b0d74ae10811b6177c8704a45e1423ec1f"
+  },
+  {
+    "path": "live-integration/Test-RoleToken098.ps1",
+    "sha256": "3e8e5beea382883d602e7f78bbae3266d06964114c88db57aca3a9c143c44f50"
+  },
+  {
+    "path": "live-integration/Verify-Prior098.ps1",
+    "sha256": "af04d0eb8422d4bb9bd50f189cec8321e8b0bab98909afc0a22b25d02871df4d"
+  },
+  {
+    "path": "live-integration/activation-rehearsal.mjs",
+    "sha256": "df503b8f99e491082296c8253c5a2b55f5188e71fddef5b74a98fdc6550c88e7"
+  },
+  {
+    "path": "live-integration/admission092.mjs",
+    "sha256": "7c31876a5f8fe73e05a55563cb56741338a52694318ea069024e6f7010965fb1"
+  },
+  {
+    "path": "live-integration/admission093.mjs",
+    "sha256": "7cdc6eac2345b0208032c5ddee9b1201cd625d9d5808b90e37d246d4f5ebe890"
+  },
+  {
+    "path": "live-integration/broker096.mjs",
+    "sha256": "2263db7b1c763d590d99b8228f08bb7d0cc5a62509d5dc23534d0829f7728d7f"
+  },
+  {
+    "path": "live-integration/cli.mjs",
+    "sha256": "18d963d1b8d1f6795764b98f240ce5b0aa7c0a6d70850e6ec8982e1100ca5dcc"
+  },
+  {
+    "path": "live-integration/cli091.mjs",
+    "sha256": "83ea923920eb23aed98754fcd0bd3cf93727a01f11cf5243e8b7ddbf4ba035c1"
+  },
+  {
+    "path": "live-integration/dashboard.mjs",
+    "sha256": "bb95d0bfae6318afd56d0bf1c3591d6e9bd4a9520aaf2006ded5be5388be8fab"
+  },
+  {
+    "path": "live-integration/deployment091.mjs",
+    "sha256": "782e26a9e1ae1c3a79fbe35cbae99eced325535cd9670b163c887ede8b04c451"
+  },
+  {
+    "path": "live-integration/evidence099.mjs",
+    "sha256": "bf30bc0b033c5b5e6a859d27c7aa9089bd9a0e3c26ab107eef8e8390183c47a2"
+  },
+  {
+    "path": "live-integration/host098.mjs",
+    "sha256": "9b37bb4d2229cc63fe8bff319f30dc28cfb9a9daac529ffd7a36e80a43798a17"
+  },
+  {
+    "path": "live-integration/integrated095.mjs",
+    "sha256": "ff197b43bd63beba88b79ab661d8e30e378116eaa95e6ccfd566b5caebfd73fd"
+  },
+  {
+    "path": "live-integration/job-probe097.mjs",
+    "sha256": "b930f127fd1e77eb35bcef6811eacb94c9fb438add42f2e8e109ab8d011cbef1"
+  },
+  {
+    "path": "live-integration/journal094.mjs",
+    "sha256": "073469f4f793f658cf3948df30a5603018684dd16e574d3ed8447250f27d0f6f"
+  },
+  {
+    "path": "live-integration/planning.mjs",
+    "sha256": "93c81251532723c932b7b977e0ca633f0c60ef0867ecd4b57201911c70792312"
+  },
+  {
+    "path": "live-integration/providers.mjs",
+    "sha256": "5d03109ff71a6433006d3b1602a65060ae192a3cafd49b2545aebe04490b9528"
+  },
+  {
+    "path": "live-integration/qualification.mjs",
+    "sha256": "df7d7a81118e5ef4636ab6379a9c752cbae7ef1ccf4b155d1d12ad87d068f7d1"
+  },
+  {
+    "path": "live-integration/run095.mjs",
+    "sha256": "de2c8eaf07d7b802334cd0d84828df80e2ecc13f1a5620931ebdcda16771ec20"
+  },
+  {
+    "path": "live-integration/run096.mjs",
+    "sha256": "ec943bbf7e4de92a9e2551361a852382f5836e4aca0a48e2f4ae8eff94a98f77"
+  },
+  {
+    "path": "live-integration/run097.mjs",
+    "sha256": "2e708f0fd2173fc65f108b4633e63524602b0fe2364483dbe2d5a36499b906fe"
+  },
+  {
+    "path": "live-integration/run098.mjs",
+    "sha256": "2316e97b74adf7a0ab73860d2ebdbd20ed20cbcfdb3a30e3402985cead454a22"
+  },
+  {
+    "path": "live-integration/run099.mjs",
+    "sha256": "1966387d85d4614b661140c1c83d4a48e45c5db4a8eb1e2b2d8f2183ed557d87"
+  },
+  {
+    "path": "live-integration/runtime-inventory.mjs",
+    "sha256": "461ab17a19f6850b43d69ac31f9935e766a2f1b1600720e88757f16f35b7bd33"
+  },
+  {
+    "path": "live-integration/trust097.mjs",
+    "sha256": "e072598813c3fe31a6e1e21c848b85b9f25210ffdbe67d08277ddce39418be82"
+  },
+  {
+    "path": "live-integration/verify092.mjs",
+    "sha256": "fc1fddc9016278e9937b6cce952b47e23c554c4e83fd4d68977d429a9d8665bc"
+  },
+  {
+    "path": "native/IdentityVault.cs",
+    "sha256": "d35bb29f0130dca529d986cd70bbfc72a2c3c5b1a35bf1a3c3552dd299abc634"
+  },
+  {
+    "path": "native/JobRunner.cs",
+    "sha256": "36d05a71b916dcec1b940774c2f5bad37b5ec160408a94b93c47f797d03eb3eb"
+  },
+  {
+    "path": "orchestration/Invoke-Offline.ps1",
+    "sha256": "9b71a2d21b78d95e6a2d0670667db102925c35fe3afe6ae450a08fb2d6382580"
+  },
+  {
+    "path": "orchestration/adapters.mjs",
+    "sha256": "c926b43ff8abd9962fdf1327dd4ceb8e873519760f287df0a79f3fdc8322fc70"
+  },
+  {
+    "path": "orchestration/cli.mjs",
+    "sha256": "5ff85082337ee1d6551e20fe47682d4e51160c38208fca75f08c6c12fdd82f8a"
+  },
+  {
+    "path": "orchestration/contracts.mjs",
+    "sha256": "7df924daccc9a330626c2b2935f5ae71f7f748b4a9b307a64462811780eb26d5"
+  },
+  {
+    "path": "orchestration/controller.mjs",
+    "sha256": "bec2f5ed843f8595758ad4eddbebb672cff3ccac9dd41c7e9da0cae44b0b0980"
+  },
+  {
+    "path": "orchestration/deployment.mjs",
+    "sha256": "2007b05f665540533cf8beb57d30e4050e4b40b5dc5d1800844a8a7335ff9752"
+  },
+  {
+    "path": "orchestration/monitor.mjs",
+    "sha256": "fd44b3c5347580594779bf72ed9416fac13d9550f4f62ca645d2be033e196e1e"
+  },
+  {
+    "path": "orchestration/worker.mjs",
+    "sha256": "576fbf5ce82ffb00cb6fb8076b4ba368291e738eb107e1233ee36349c6343c22"
+  },
+  {
+    "path": "package.json",
+    "sha256": "de8a89092d6737a6904b2dd563367d808d68e94986e1d3900556cb2b4def17d4"
+  },
+  {
+    "path": "production/PILOT-DRAFT.md",
+    "sha256": "6c38da0acc3bc82fc4559c8cffcce5c2d46d4d2d151eba795777f0850678c528"
+  },
+  {
+    "path": "production/cli.mjs",
+    "sha256": "19440404efe7b59885142f2a439e626b42f396221114d3d9dab08d7882692517"
+  },
+  {
+    "path": "production/exchange.mjs",
+    "sha256": "5529658241820df0161fcf2ef2aadaf2c45091a403527f54388527665a0f6105"
+  },
+  {
+    "path": "production/fixture-worker.mjs",
+    "sha256": "cc24b914707a2947c50f00f589396d90ddd8ad3c4c91a18ae258374cdd2016a8"
+  },
+  {
+    "path": "production/fixture.mjs",
+    "sha256": "dbe031876958b023c62a866d8b97e94a49160682c69157babd40bf5f8daab308"
+  },
+  {
+    "path": "production/gate.mjs",
+    "sha256": "fd8e970aa3d326c366c52af43facce24b8a4168a9cd6fb19c95fc059c4652fdf"
+  },
+  {
+    "path": "production/mailbox.mjs",
+    "sha256": "431d1a7b1049c8190a821758ad464ea2ed4e3cf922c2535a0cc01a6fc2e9255a"
+  },
+  {
+    "path": "production/pilot-bindings.example.json",
+    "sha256": "64e242aaf3ca629390bf411c000ac9aea32cbbf55755517e71d35c4125177955"
+  },
+  {
+    "path": "production/pilot-config.example.json",
+    "sha256": "4748e50d0061f5e74ddc5896f1c300ff03e47e9db954bd07d1486ab49a7b1df2"
+  },
+  {
+    "path": "production/production.mjs",
+    "sha256": "c172708e59cca831caa74f81af06d1466acf93200a7444a616cd5c50d6289de3"
+  },
+  {
+    "path": "production/providers.mjs",
+    "sha256": "31dd90b89eaf866ecbc9207c2d92638e441c9a96d9d315eac030fb17fb66789e"
+  },
+  {
+    "path": "src/cli.mjs",
+    "sha256": "59d3d4fce626c3a0369f5b771d9f0b35a472e0b8daa185bd64231ac142b61907"
+  },
+  {
+    "path": "src/controller.mjs",
+    "sha256": "d50bafd87457e3b0ab18abbc6ca3cabe52be5a49339bbb16c467a98280473f75"
+  },
+  {
+    "path": "src/ledger.mjs",
+    "sha256": "297ab1b163fb73ca3808cbf2737f95d61dfb37fb0f85c6e7a28a7a8e009673c3"
+  },
+  {
+    "path": "src/mock-agents.mjs",
+    "sha256": "386ca58804c873ea42e8c8be18840486367d26927ca862819c27a381537ddb3d"
+  },
+  {
+    "path": "src/policy.mjs",
+    "sha256": "cb30184a4c68970b6229d8df473c5fc90ba734f30710dfccbc921c3b4864a3f8"
+  },
+  {
+    "path": "test/Test-LocalLogon.ps1",
+    "sha256": "e4f2c8ff1830b63c394fe7fdfad05e7fdc8f9885eb15a40373494ff8424b2ddd"
+  },
+  {
+    "path": "test/Test-NativeProbe.ps1",
+    "sha256": "9778a8a0aa5ab9b7c11ef5f3b714643a4c75063f30599f01d3730fbac0c69b73"
+  },
+  {
+    "path": "test/Test-RecoveryPolicy.ps1",
+    "sha256": "8ffcad7bb1c2e4bda8a5f03d805067dfecbc48d223fe722777b289bf5202bbe1"
+  },
+  {
+    "path": "test/admission092.test.mjs",
+    "sha256": "f84b0f5e6cc66b924916fc26045252ae0f0c0d1d3f13378cd7c33cc1b2b66b8c"
+  },
+  {
+    "path": "test/admission093.test.mjs",
+    "sha256": "d71734bca9dda7403d47b65be576cfeb584dbbe176718752eee569ec94460f63"
+  },
+  {
+    "path": "test/bridge.test.mjs",
+    "sha256": "74c4b1a9d479c29a7983aad315fc1b89c6a76c713ba63701da2dadcfda19bfec"
+  },
+  {
+    "path": "test/broker096.test.mjs",
+    "sha256": "cf5b9e81f4c76e65453893af64b4fa6c600f57fcff7c7f99361ad3ba915add12"
+  },
+  {
+    "path": "test/cli.test.mjs",
+    "sha256": "f9476edd0355887f8406021b6d07b802afb086d5a6ecdd427874f9c605ff60a4"
+  },
+  {
+    "path": "test/deployment.test.mjs",
+    "sha256": "fe2606fdd4a139aac25c9b1a66ebe4bae454bd0212831129b94b512f1da41407"
+  },
+  {
+    "path": "test/deployment091.test.mjs",
+    "sha256": "7dc31dc41e5fefa4f0fe291ab37ec5df07f1635a7234d3fcac276b5d84f067c7"
+  },
+  {
+    "path": "test/engine.test.mjs",
+    "sha256": "a46c711d2303e3d502d11eaa3da5b3fbd53b4a71f932360e8ff13ed99c5a80b9"
+  },
+  {
+    "path": "test/evidence099.test.mjs",
+    "sha256": "a4893b929553e4cc177f6e043af27948f37f01ba18edb5f62eaa80049bb138cc"
+  },
+  {
+    "path": "test/host098.test.mjs",
+    "sha256": "9139377d23f6a59f5373079e96436fdf40ad393190c9c0c57f05af5f8ec2f878"
+  },
+  {
+    "path": "test/integrated095.test.mjs",
+    "sha256": "89ba61b654ef10ff23cc5673fd223a98de2cd6ffd90f91541fa303ebcf4b2ba2"
+  },
+  {
+    "path": "test/integration.test.mjs",
+    "sha256": "d33871c5508fbbc20cdca4396ed306bef4f32b6b8ca25f5e16ea4aecdd38a3c3"
+  },
+  {
+    "path": "test/journal094.test.mjs",
+    "sha256": "a075ccb53f6e059dc4e3a4ac211c6770837d2bf33e71efa34514cb890a5bc131"
+  },
+  {
+    "path": "test/live-integration.test.mjs",
+    "sha256": "051e4a13228c2cc21d2ded141ca5c700619d7b280f9cdf8756caf1ee20c41888"
+  },
+  {
+    "path": "test/orchestration.test.mjs",
+    "sha256": "15336a0e025b413e1fdcb202d466f19487182911ad31eeba18b9e62dfb735904"
+  },
+  {
+    "path": "test/pilot.test.mjs",
+    "sha256": "57216d6ddd16614bbb2b99eb27d00e021f248bde9cb523820781bee441755e5d"
+  },
+  {
+    "path": "test/production.test.mjs",
+    "sha256": "971919125c4b7940a355dfea1f9398b016cc3614a8653588e440b4f05ba48cc7"
+  },
+  {
+    "path": "test/transport.test.mjs",
+    "sha256": "8dc66ef36090669684d7f5d6326f5e17ba713a259a3eee952d56c32995f88a8d"
+  },
+  {
+    "path": "test/trust097.test.mjs",
+    "sha256": "7118a9e03a4eed430923bb9ec7cb3281add3bf45dbd4f1d86a63c90254e99dc8"
+  }
+]
