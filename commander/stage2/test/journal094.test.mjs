@@ -1,0 +1,8 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';import {tmpdir} from 'node:os';import path from 'node:path';import {createJournal,inspectJournal,recordFixture,journalDashboard} from '../live-integration/journal094.mjs';
+function fixture(t){const root=mkdtempSync(path.join(tmpdir(),'jh94-'));t.after(()=>rmSync(root,{recursive:true,force:true}));return createJournal(root,'a'.repeat(64),'b'.repeat(64),{commander:100,copilot:100,codex:100,reviewer:100});}
+test('eight fixture reservations and settlements survive reopening',t=>{const d=fixture(t);for(let i=0;i<8;i++){recordFixture(d,'RESERVE',100);recordFixture(d,'SETTLE',50);}assert.equal(inspectJournal(d).spent,400);assert.equal(inspectJournal(d).status,'COMPLETE');assert.throws(()=>recordFixture(d,'RESERVE',100));});
+test('outstanding reservation quarantined on reopening',t=>{const d=fixture(t);recordFixture(d,'RESERVE',100);assert.equal(inspectJournal(d).status,'QUARANTINED');assert.throws(()=>recordFixture(d,'RESERVE',100));});
+test('unknown terminal retains reservation',t=>{const d=fixture(t);recordFixture(d,'RESERVE',100);recordFixture(d,'UNKNOWN',100);assert.equal(inspectJournal(d).held,100);assert.throws(()=>recordFixture(d,'SETTLE',0));});
+test('overrun rejected without losing reserve',t=>{const d=fixture(t);recordFixture(d,'RESERVE',100);assert.throws(()=>recordFixture(d,'SETTLE',101));assert.equal(inspectJournal(d).held,100);});
+test('tampered chain rejected',t=>{const d=fixture(t);recordFixture(d,'RESERVE',100);writeFileSync(path.join(d,'001.json'),'{}');assert.throws(()=>inspectJournal(d));});
+test('dashboard explicitly sealed',t=>{assert.match(journalDashboard(fixture(t)),/SEALED/);});

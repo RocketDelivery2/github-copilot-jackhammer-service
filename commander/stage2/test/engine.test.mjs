@@ -1,0 +1,8 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,realpathSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import path from 'node:path';import {execFileSync} from 'node:child_process';import {runFixture,verifyLedger,parseEvents,simulatedCommander,reserve} from '../engine/engine.mjs';
+const git=realpathSync(execFileSync(process.platform==='win32'?'where.exe':'which',['git'],{encoding:'utf8'}).trim().split(/\r?\n/)[0]);
+for(const [name,limits,status,reason] of [['converges',{},'FIXTURE_PASS','LOCAL_FIXTURE_ACCEPTANCE_ONLY'],['budget',{proposedBudgetCents:125},'BLOCKED','BUDGET_LIMIT'],['iteration',{maxIterations:1},'BLOCKED','ITERATION_LIMIT']])test('local fixture '+name,()=>{const dir=mkdtempSync(path.join(tmpdir(),'jh-test-'));let r;try{r=runFixture({git,output:path.join(dir,'ledger'),limits});assert.equal(r.status,status);assert.equal(r.reason,reason);assert.equal(r.actualApiCalls,0);assert.equal(verifyLedger(path.join(dir,'ledger')).complete,true);if(status==='FIXTURE_PASS')assert.equal(r.iterations,2);}finally{if(r)rmSync(r.root,{recursive:true,force:true});rmSync(dir,{recursive:true,force:true});}});
+test('reject malformed events',()=>assert.throws(()=>parseEvents('{}',{})));
+test('reject oversized events',()=>assert.throws(()=>parseEvents('x'.repeat(65537),{}),/EVENT_LIMIT/));
+test('reject incomplete API response',()=>assert.throws(()=>simulatedCommander({},'{"status":"incomplete"}')));
+test('reject drifted API plan',()=>assert.throws(()=>simulatedCommander({x:1},JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:'{}'}]}]})),/PLAN_DRIFT/));
+test('budget bounds',()=>{assert.equal(reserve(875,125,1000),1000);assert.throws(()=>reserve(1000,1,1000));});

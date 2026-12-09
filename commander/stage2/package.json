@@ -1,0 +1,17 @@
+{
+  "name": "jackhammer-commander-stage2-offline-pilot",
+  "version": "0.9.9",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/pilot.test.mjs test/cli.test.mjs test/integration.test.mjs test/engine.test.mjs test/transport.test.mjs test/bridge.test.mjs test/production.test.mjs test/deployment.test.mjs test/orchestration.test.mjs test/live-integration.test.mjs test/deployment091.test.mjs test/admission092.test.mjs test/admission093.test.mjs test/journal094.test.mjs test/integrated095.test.mjs test/broker096.test.mjs test/trust097.test.mjs test/host098.test.mjs test/evidence099.test.mjs",
+    "pilot": "node src/cli.mjs",
+    "bridge": "node bridge/cli.mjs",
+    "production": "node production/cli.mjs",
+    "orchestration": "node orchestration/cli.mjs",
+    "live-integration": "node live-integration/cli.mjs"
+  }
+}

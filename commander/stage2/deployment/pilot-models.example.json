@@ -1,0 +1,7 @@
+{
+  "commanderModel": "REPLACE_ME",
+  "copilotModel": "REPLACE_ME",
+  "openaiTariff": {"inputMicroPerMillion": 0, "outputMicroPerMillion": 0, "source": "REPLACE_ME"},
+  "openaiReserveMicro": 100000,
+  "copilotCredits": 10
+}

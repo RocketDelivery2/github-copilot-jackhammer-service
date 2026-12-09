@@ -1,0 +1,27 @@
+# v0.9.8 — host security and qualification candidate
+
+Immutable baseline v0.9.7 ZIP SHA256 `D1211AE58DBEA2A34C4CB9421D058EC64125D48BFB47C2762737ECCDD7E067A2`. Offline-only. No real provider, vault, Git or monitoring operations. The hard live gate is unchanged. This is not a production release.
+
+## Changes
+
+- `journal094.mjs` supports bounded historical prefix reconstruction. `broker096.mjs` checks every checkpoint's exact prefix state and event transition, not only its hash. Missing or inconsistent evidence never enables replay. Journal inspection remains single trusted writer; no claim of power-loss atomicity across multiple records.
+- `production/mailbox.mjs` cleans its own temporary file after an exclusive link attempt, including a collision. Does not clean abandoned files after process death. Linux directory fsync retained.
+- `host098.mjs` verifies Ed25519 signed host claim sets against an independently obtained policy and challenge. Result is deliberately `SIGNED_HOST_CLAIMS_ONLY`, `qualified:false`. The digest references are not measurements and the signer is not automatically an authenticated Windows operator. No provider admission authorization is granted. The host claim API does not consume challenges or enforce actual host isolation; production use requires a trusted evidence collector and durable authority.
+- `run098.mjs fixture` executes the existing sealed eight-worker fixture and writes a retained terminal digest, plus a host-status dashboard. `inspect` requires the authority pin AND independently retained digest; missing terminal file, incorrect digest or invalid signed anchor fail. The installer tests the digest in a separate process using its local completion receipt. For meaningful rollback detection retain the digest and authority pin independently. This does NOT prevent deletion or restoration of the entire stage or re-use of an approval if all trusted consumption records are rolled back. No new durable external authority service is supplied.
+- `run098.mjs inspect-host <recordFile> <policyFile> <canonicalPolicyDigest>` validates the signed host claims, never runs a provider. Policy digest and signer pin must come from independent review, not from the supplied claim. `digest` uses `src/policy.mjs` canonical JSON, not a raw file hash. The rehearsal signer/key is still locally generated.
+- `Verify-Prior098.ps1` preserves all v0.9.2 deployment checks and runs `verify092.mjs` through the bounded v0.9.7 native supervisor, obtaining the JobRunner hash from the already verified deployment manifest. Does not rewrite prior stage or create accounts. Windows native process tree termination remains unqualified.
+- `Test-RoleToken098.ps1` is an optional read-only local Windows token probe for an already existing role session. It requires the deployment manifest hash, role and fresh challenge, compares the OS token SID to the manifest and rejects administrator-group tokens. It is NOT launched automatically by installer, not a remote attestation and not independent signing-key custody. Requires trusted read-only script access under the role (not provided by admin-only release stage); no changes to old role ACLs, passwords or accounts. No local logon secret or provider vault access.
+- `Qualify-Runtime098.ps1` retains static Authenticode + independently reviewed hash/certificate policy checks, tightens field count and integer-size validation. Still rejects unpinned code and requires admin/SYSTEM-only runtime root; this is not loaded-module provenance nor proof that actual role can run from that root. No invented signer pins, no runtime execution. Do not infer actual loaded dependency integrity or provider egress from these results.
+- `Bootstrap098.ps1` / `Install098.ps1` preserve the protected bootstrap architecture. Select exactly one validated prior v0.9.1 candidate; stage only new offline evidence. No completed v0.9.5/6/7 Windows installation required. No actual Windows execution or PowerShell parse verification performed by the Linux build host. Installer performs local parse checks before scripts execute. On failure preserve stage; no retry while termination unknown.
+
+## CLI
+
+`node live-integration/run098.mjs fixture <evidence> <newAbsoluteRunRoot> <newAbsoluteAuthorityRoot> <releaseHash> <nodeHash> <helperPath-or-none>`
+
+`node live-integration/run098.mjs inspect <runRoot> <authorityRoot> <authorityPin> <retainedTerminalDigest>`
+
+Use `none` only on Linux. All inputs must be protected and canonical on the host. Do not distribute fixture recovery key or private key material. Expected Linux status V098_OFFLINE_HOST_COMPLETE, eight settled dispatches, 22100 synthetic microdollars, zero actual provider calls. The host dashboard says qualification PENDING. Windows Job Object probe must pass locally before Windows completion. Keep actual credential decryption and live provider dispatch sealed.
+
+## Production gates still open
+
+Independent operator authentication and isolated key custody; protected external consumption/anchor service with anti-rollback; role-isolated supervised execution; independently reviewed real runtime and loaded-dependency evidence; actual Windows Job Object tests and crash/power-loss recovery; provider authentication, protocol and egress qualification; live operational dashboard; independent adversarial review and separate explicit authorization. Signed claims and fixture data are not a substitute for these gates.

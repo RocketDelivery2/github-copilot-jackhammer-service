@@ -1,0 +1,7 @@
+# Stage 2 v0.2.0 — offline integration contracts
+
+Preserves the v0.1.0 mock controller and ledger. README.md describes the historical baseline. Run Run-OfflinePilot.ps1 on Windows PowerShell 5.1; it runs all 30 tests and the existing mock scenario. No live mode exists. No credentials are needed.
+
+New integration/adapters.mjs builds disabled Responses API and Codex CLI request descriptors, validates bounded structured final reports, reconciles synthetic QA/reviewer evidence, builds fixed QA command descriptors, and demonstrates an allowlisted worker environment. integration/workspace.mjs creates unique empty fixture directories. These are contracts, not working live transports, actual Git worktrees, or OS isolation. The existing mock controller is unchanged; the new contracts are tested separately, not wired into its execution loop. No live API request, subprocess adapter, credential provisioning, or real repository QA is implemented. No automatic activation switch exists.
+
+Before activation: implement and test bounded transport and process supervision, JSONL event ingestion, actual candidate-bound Git diff and QA verification, isolated principal/credential stores and network policy, model/pricing validation and combined budget reservation, trusted executable resolution, independent review, and durable ambiguous-outcome recovery. Obtain explicit authorization. Do not reuse ambient credentials. The 5 iteration, 2 hour cooperative, $10 projected mock limits remain unchanged. Windows v0.2.0 is not yet tested.
