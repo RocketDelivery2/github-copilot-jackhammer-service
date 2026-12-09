@@ -1,0 +1,2 @@
+f61997a6d807581626b81145ac1fe2fbe928b448d2ba141545059a0eb9607d5a  Jackhammer-Public-Documentation-2026-12-08.zip
+d0e66ab259101e5782ef5fb93ee0d00946f66324595487cfa87582da2457591b  Jackhammer-r28-Public-Engineering-Reference-2026-12-08.zip
