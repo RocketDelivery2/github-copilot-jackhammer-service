@@ -39,9 +39,20 @@ export type CommandResultConversionOptions = {
 
 export const DEFAULT_COMMAND_TIMEOUT_MS = 5 * 60 * 1000;
 
+function isGitExecutableCommand(command: string): boolean {
+  const executableName = command.split(/[\\/]/).pop()?.toLowerCase();
+  return executableName === 'git'
+    || executableName === 'git.exe'
+    || executableName === 'git.cmd'
+    || executableName === 'git.bat';
+}
+
 export async function executeCommandCapture(
   request: CommandExecutionRequest,
 ): Promise<CommandExecutionResult> {
+  if (isGitExecutableCommand(request.command)) {
+    throw new Error('Git invocations must use the trusted Git runner');
+  }
   const args = [...(request.args ?? [])];
   const cwd = path.resolve(request.cwd ?? process.cwd());
   const timeoutMs = normalizeTimeoutMs(request.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS);
